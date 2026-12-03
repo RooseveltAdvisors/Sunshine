@@ -319,6 +319,113 @@ namespace platf {
     }
 
     /**
+     * @brief Send decoded client microphone frames to an explicit PulseAudio sink.
+     * @details Only the microphone worker drives this loop. Never wait for
+     * PulseAudio to connect, consume PCM, or drain during stream shutdown.
+     */
+    class mic_redirect_t {
+    public:
+      /**
+       * @brief Set the sole output sink for this redirect session.
+       * @param sink PulseAudio sink name, not the default sink or a source name.
+       */
+      explicit mic_redirect_t(std::string sink):
+          sink {std::move(sink)} {}
+
+      /**
+       * @brief Start connecting to the configured PulseAudio server.
+       * @return Whether the connection request was queued.
+       */
+      bool start() {
+        if (!loop) {
+          return false;
+        }
+        context.reset(pa_context_new(pa_mainloop_get_api(loop.get()), "sunshine-mic-redirect"));
+        return context && pa_context_connect(context.get(), nullptr, PA_CONTEXT_NOAUTOSPAWN, nullptr) == 0;
+      }
+
+      /**
+       * @brief Advance playback and submit one mono PCM frame when there is room.
+       * @param samples Signed 16-bit PCM samples at 48 kHz.
+       * @param count Number of samples in the frame.
+       * @return Zero for normal operation, including dropped frames, or -1 on a playback error.
+       */
+      int write(const std::int16_t *samples, std::size_t count) {
+        if (failed) {
+          return -1;
+        }
+        for (int i = 0; i < 4; ++i) {
+          const auto dispatched = pa_mainloop_iterate(loop.get(), 0, nullptr);
+          if (dispatched < 0) {
+            return fail();
+          }
+          if (!dispatched) {
+            break;
+          }
+        }
+        const auto context_state = pa_context_get_state(context.get());
+        if (!PA_CONTEXT_IS_GOOD(context_state)) {
+          return fail();
+        }
+        if (context_state != PA_CONTEXT_READY) {
+          return 0;
+        }
+        if (!stream) {
+          const pa_sample_spec spec {PA_SAMPLE_S16NE, 48000, 1};
+          constexpr std::uint32_t frame_bytes = 960 * sizeof(std::int16_t);
+          const pa_buffer_attr buffer {frame_bytes * 6, frame_bytes * 3, frame_bytes * 2, frame_bytes, std::uint32_t(-1)};
+          const auto flags = static_cast<pa_stream_flags_t>(PA_STREAM_DONT_MOVE | PA_STREAM_ADJUST_LATENCY);
+          stream.reset(pa_stream_new(context.get(), "client microphone", &spec, nullptr));
+          if (!stream || pa_stream_connect_playback(stream.get(), sink.c_str(), &buffer, flags, nullptr, nullptr) < 0) {
+            return fail();
+          }
+        }
+        const auto stream_state = pa_stream_get_state(stream.get());
+        if (!PA_STREAM_IS_GOOD(stream_state)) {
+          return fail();
+        }
+        if (stream_state != PA_STREAM_READY) {
+          return 0;
+        }
+        const char *device = pa_stream_get_device_name(stream.get());
+        if (!device || sink != device) {
+          return fail();
+        }
+        if (!ready) {
+          BOOST_LOG(info) << "Microphone redirect: client microphone plays into ["sv << sink << ']';
+          ready = true;
+        }
+        const auto bytes = count * sizeof(*samples);
+        const auto writable = pa_stream_writable_size(stream.get());
+        if (writable == std::size_t(-1)) {
+          return fail();
+        }
+        if (pa_stream_is_suspended(stream.get()) || writable < bytes) {
+          return 0;
+        }
+        return pa_stream_write(stream.get(), samples, bytes, nullptr, 0, PA_SEEK_RELATIVE) < 0 ? fail() : 0;
+      }
+
+    private:
+      /**
+       * @brief Stop using this sink for the rest of the redirect session.
+       * @return -1 to report the playback error.
+       */
+      int fail() {
+        BOOST_LOG(warning) << "Microphone redirect stopped for ["sv << sink << "]: "sv << pa_strerror(pa_context_errno(context.get()));
+        failed = true;
+        return -1;
+      }
+
+      const std::string sink;  ///< Only this sink may receive client audio.
+      loop_t loop {pa_mainloop_new()};  ///< Nonblocking event loop owned by the microphone worker.
+      ctx_t context;  ///< Separate context from desktop capture.
+      util::safe_ptr<pa_stream, &pa_stream_unref> stream;  ///< Mono playback stream.
+      bool ready = false;  ///< Whether the exact playback route has been verified.
+      bool failed = false;  ///< Whether this session must stop submitting PCM.
+    };
+
+    /**
      * @brief PulseAudio server controller that creates and removes Sunshine sinks.
      */
     class server_t: public audio_control_t {
@@ -332,6 +439,7 @@ namespace platf {
       loop_t loop;  ///< PulseAudio threaded mainloop instance.
       ctx_t ctx;  ///< PulseAudio threaded mainloop context.
       std::string requested_sink;  ///< Requested sink.
+      std::unique_ptr<mic_redirect_t> mic_redirect;  ///< Incoming client microphone playback.
 
       struct {
         std::uint32_t stereo = PA_INVALID_INDEX;  ///< PulseAudio module index for the stereo null sink.
@@ -691,6 +799,40 @@ namespace platf {
         requested_sink = sink;
 
         return 0;
+      }
+
+      /**
+       * @brief Open the configured mic sink without selecting a system default.
+       * @return Zero when the backend starts or -1 if there is no safe route.
+       */
+      int init_mic_redirect_device() override {
+        const auto &sink = config::audio.virtual_sink;
+        if (sink.empty() || config::audio.sink.empty() || sink == config::audio.sink || sink == "sink-sunshine-stereo"sv || sink == "sink-sunshine-surround51"sv || sink == "sink-sunshine-surround71"sv) {
+          return -1;
+        }
+        auto redirect = std::make_unique<mic_redirect_t>(sink);
+        if (!redirect->start()) {
+          return -1;
+        }
+        mic_redirect = std::move(redirect);
+        return 0;
+      }
+
+      /**
+       * @brief Submit client microphone PCM to the configured sink.
+       * @param samples Decoded mono samples.
+       * @param frame_count Number of samples in the frame.
+       * @return Zero during normal playback or -1 if the route failed.
+       */
+      int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count) override {
+        return mic_redirect ? mic_redirect->write(samples, frame_count) : -1;
+      }
+
+      /**
+       * @brief Drop buffered audio and close the separate mic connection.
+       */
+      void release_mic_redirect_device() override {
+        mic_redirect.reset();
       }
 
       ~server_t() override {

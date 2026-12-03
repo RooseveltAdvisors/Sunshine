@@ -1497,6 +1497,10 @@ namespace stream {
     server->flush();
   }
 
+  /**
+   * @brief Receive and mix microphone packets while allowing idle sessions to stop.
+   * @param ctx Broadcast context with a nonblocking microphone socket.
+   */
   void micBroadcastThread(broadcast_ctx_t &ctx) {
     mic_mixer::mixer_t mixer;
     std::unordered_set<std::uint32_t> mixer_sources;
@@ -1629,24 +1633,22 @@ namespace stream {
       }
 
       boost::system::error_code ec;
-      if (ctx.mic_sock.wait(ctx.mic_sock.wait_read, ec) == boost::system::errc::success) {
-        std::size_t received_bytes = ctx.mic_sock.receive_from(asio::buffer(mic_recv_buffer), peer, 0, ec);
-        if (!ec && received_bytes >= sizeof(RTP_PACKET)) {
-          auto *header = reinterpret_cast<mic_packet_t *>(mic_recv_buffer.data());
-          if (header->rtp.packetType == MIC_PACKET_TYPE_OPUS || header->rtp.packetType == MIC_PACKET_TYPE_OPUS_ALT) {
-            std::size_t header_size = sizeof(mic_packet_t);
-            if (received_bytes > header_size) {
-              uint16_t sequence_number = util::endian::little(header->rtp.sequenceNumber);
-              auto timestamp_ms = util::endian::little(header->rtp.timestamp);
-              std::size_t data_size = received_bytes - header_size;
-              process_audio_data(
-                reinterpret_cast<const std::uint8_t *>(mic_recv_buffer.data()) + header_size,
-                data_size,
-                sequence_number,
-                timestamp_ms,
-                peer);
-            }
-          }
+      const auto received_bytes = ctx.mic_sock.receive_from(asio::buffer(mic_recv_buffer), peer, 0, ec);
+      if (ec) {
+        // A muted client sends nothing. Do not wait indefinitely for a datagram.
+        std::this_thread::sleep_for(5ms);
+      } else if (received_bytes > sizeof(mic_packet_t)) {
+        auto *header = reinterpret_cast<mic_packet_t *>(mic_recv_buffer.data());
+        if (header->rtp.packetType == MIC_PACKET_TYPE_OPUS || header->rtp.packetType == MIC_PACKET_TYPE_OPUS_ALT) {
+          uint16_t sequence_number = util::endian::little(header->rtp.sequenceNumber);
+          auto timestamp_ms = util::endian::little(header->rtp.timestamp);
+          std::size_t data_size = received_bytes - sizeof(mic_packet_t);
+          process_audio_data(
+            reinterpret_cast<const std::uint8_t *>(mic_recv_buffer.data()) + sizeof(mic_packet_t),
+            data_size,
+            sequence_number,
+            timestamp_ms,
+            peer);
         }
       }
 
@@ -2320,14 +2322,18 @@ namespace stream {
     ctx.mic_sock.open(protocol, ec);
     if (!ec) {
       ctx.mic_sock.bind(udp::endpoint(bind_addr, mic_port), ec);
-      if (!ec) {
-        ctx.mic_socket_enabled.store(true);
-        ctx.mic_thread = std::jthread {micBroadcastThread, std::ref(ctx)};
-        BOOST_LOG(info) << "Microphone server listening on port ["sv << mic_port << "]"sv;
-      } else {
-        BOOST_LOG(warning) << "Couldn't bind Microphone server to port ["sv << mic_port << "]: "sv << ec.message();
-        ctx.mic_sock.close(ec);
-      }
+    }
+    if (!ec) {
+      ctx.mic_sock.non_blocking(true, ec);
+    }
+    if (!ec) {
+      ctx.mic_socket_enabled.store(true);
+      ctx.mic_thread = std::jthread {micBroadcastThread, std::ref(ctx)};
+      BOOST_LOG(info) << "Microphone server listening on port ["sv << mic_port << "]"sv;
+    } else {
+      BOOST_LOG(warning) << "Couldn't start Microphone server on port ["sv << mic_port << "]: "sv << ec.message();
+      boost::system::error_code close_ec;
+      ctx.mic_sock.close(close_ec);
     }
 
     return 0;
@@ -2351,11 +2357,7 @@ namespace stream {
     ctx.message_queue_queue->stop();
     ctx.io_context.stop();
 
-    if (ctx.mic_socket_enabled.load()) {
-      ctx.mic_socket_enabled.store(false);
-      boost::system::error_code close_ec;
-      ctx.mic_sock.close(close_ec);
-    }
+    ctx.mic_socket_enabled.store(false);
 
     ctx.video_sock.close();
     ctx.audio_sock.close();
@@ -2374,6 +2376,9 @@ namespace stream {
     if (ctx.mic_thread.joinable()) {
       BOOST_LOG(debug) << "Waiting for microphone thread to end..."sv;
       ctx.mic_thread.join();
+      // The receive thread no longer uses this socket.
+      boost::system::error_code close_ec;
+      ctx.mic_sock.close(close_ec);
     }
     BOOST_LOG(debug) << "All broadcasting threads ended"sv;
 

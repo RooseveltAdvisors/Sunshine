@@ -867,16 +867,19 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Description</td>
         <td colspan="2">
-            The audio device that's virtual, like Steam Streaming Speakers. This allows Sunshine to stream audio,
-            while muting the speakers.
-            @tip{See [audio_sink](#audio_sink)!}
-            @tip{These are some options for virtual sound devices.
-            * Stream Streaming Speakers (Linux, macOS, Windows)
-              * Steam must be installed.
-              * Enable [install_steam_audio_drivers](#install_steam_audio_drivers)
-                or use Steam Remote Play at least once to install the drivers.
-            * [Virtual Audio Cable](https://vb-audio.com/Cable) (macOS, Windows)
-            }
+            On Windows, this can select a virtual device, such as Steam Streaming Speakers, so Sunshine can
+            capture desktop audio while muting the speakers. See [audio_sink](#audio_sink).
+            <br>
+            On macOS, the RA microphone redirect uses this setting as its output device, such as BlackHole 2ch.
+            <br>
+            On Linux, the RA microphone redirect sends client microphone audio to this exact PulseAudio sink.
+            Set `audio_sink` to a separate desktop sink. Do not use the same sink for capture and redirect.
+            Create a dedicated null sink and select its monitor as input in the receiving app.
+            <br>
+            For example, create a dedicated sink with
+            `pactl load-module module-null-sink sink_name=sunshine_mic rate=48000 channels=1 channel_map=mono`.
+            Set `virtual_sink = sunshine_mic` in Sunshine and select `sunshine_mic.monitor` in the receiving app.
+            An unset, missing, or incompatible mic sink does not fall back to system speakers.
         </td>
     </tr>
     <tr>
