@@ -236,12 +236,25 @@ namespace platf {
       return noErr;
     }
 
+    /**
+     * @brief Open the output device that plays client microphone audio.
+     * @param wanted Device name or UID from `virtual_sink`, or empty for the first virtual device.
+     * @param capture_sink Device name from `audio_sink`, which must not receive the microphone.
+     * @param failure Receives the reason when the device cannot be opened.
+     * @return The started redirect, or nullptr on failure.
+     */
     static std::unique_ptr<mic_redirect_t>
-    open(const std::string &wanted) {
+    open(const std::string &wanted, const std::string &capture_sink, std::string &failure) {
       auto device = find_device(wanted);
       if (device == kAudioObjectUnknown) {
-        BOOST_LOG(warning) << "Microphone redirect: no "sv << (wanted.empty() ? "virtual audio output device"s : "output device named ["s + wanted + ']')
-                           << " found. Install a virtual audio driver, or set 'virtual_sink'."sv;
+        failure = "no "s + (wanted.empty() ? "virtual audio output device"s : "output device named ["s + wanted + ']') +
+                  " found. Install a virtual audio driver, or set 'virtual_sink'.";
+        return nullptr;
+      }
+
+      const auto device_name = string_property(device, kAudioObjectPropertyName);
+      if (!capture_sink.empty() && (device_name == capture_sink || string_property(device, kAudioDevicePropertyDeviceUID) == capture_sink)) {
+        failure = "["s + device_name + "] is also audio_sink, so the client would hear its own microphone. Set 'virtual_sink' to a different device.";
         return nullptr;
       }
 
@@ -249,6 +262,7 @@ namespace platf {
       auto self = std::make_unique<mic_redirect_t>();
       if (AudioComponentInstanceNew(AudioComponentFindNext(nullptr, &description), &self->unit) != noErr) {
         self->unit = nullptr;
+        failure = "couldn't create an audio output unit for ["s + device_name + ']';
         return nullptr;
       }
 
@@ -268,7 +282,7 @@ namespace platf {
       // Buffer capacity scales with channel count to comfortably hold at least 500ms of audio
       const auto buffer_capacity = std::max<std::size_t>(128 * 1024, self->channels * sizeof(float) * static_cast<std::size_t>(device_sample_rate / 2.0));
       if (!TPCircularBufferInit(&self->ring, buffer_capacity)) {
-        BOOST_LOG(error) << "Microphone redirect: failed to allocate circular buffer for "sv << self->channels << " channels"sv;
+        failure = "couldn't allocate a buffer for "s + std::to_string(self->channels) + " channels";
         return nullptr;
       }
 
@@ -289,22 +303,24 @@ namespace platf {
            AudioUnitInitialize(self->unit) == noErr &&
            AudioOutputUnitStart(self->unit) == noErr;
       if (!ok) {
-        BOOST_LOG(error) << "Microphone redirect: couldn't open ["sv << string_property(device, kAudioObjectPropertyName) << ']';
+        failure = "couldn't open ["s + device_name + ']';
         return nullptr;
       }
 
-      BOOST_LOG(info) << "Microphone redirect: client microphone plays into ["sv << string_property(device, kAudioObjectPropertyName) << ']';
+      BOOST_LOG(info) << "Microphone redirect: client microphone plays into ["sv << device_name << ']';
       return self;
     }
 
-    /// @param samples Mono 48 kHz samples, copied to every channel of the device.
+    /**
+     * @brief Queue one frame of client microphone audio for the device.
+     * @param samples Mono 48 kHz samples, copied to every channel of the device.
+     * @param frame_count Number of samples in the frame.
+     * @return 0 when the frame was queued or dropped, or -1 when the device failed and must be reopened.
+     */
     int
     write_pcm(const std::int16_t *samples, std::size_t frame_count) {
-      if (!unit) {
+      if (!unit || !is_device_alive()) {
         return -1;
-      }
-      if (!is_device_alive()) {
-        return -2;  // Device invalid or removed: signal stream.cpp to reopen
       }
       std::size_t out_frames = frame_count;
       if (sample_rate != 48000.0 && sample_rate > 0) {
@@ -322,10 +338,9 @@ namespace platf {
           out[f * channels + c] = sample;
         }
       }
-      if (!TPCircularBufferProduceBytes(&ring, out.data(), out.size() * sizeof(float))) {
-        return 0;  // Ring buffer full: drop frame gracefully, return 0 consumed
-      }
-      return static_cast<int>(frame_count * sizeof(std::int16_t));
+      // A full ring buffer drops the frame.
+      TPCircularBufferProduceBytes(&ring, out.data(), out.size() * sizeof(float));
+      return 0;
     }
   };
 
@@ -421,17 +436,31 @@ namespace platf {
       return sink;
     }
 
+    /**
+     * @brief Queue client microphone audio for the open redirect device.
+     * @param samples Mono 48 kHz samples.
+     * @param frame_count Number of samples in the frame.
+     * @return 0 when the frame was queued or dropped, or -1 when the device failed and must be reopened.
+     */
     int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count) override {
       return mic_redirect ? mic_redirect->write_pcm(samples, frame_count) : -1;
     }
 
-    int init_mic_redirect_device() override {
+    /**
+     * @brief Open the `virtual_sink` device, refusing the `audio_sink` capture device.
+     * @param failure Receives the reason when the device cannot be opened.
+     * @return 0 on success, or -1 on failure.
+     */
+    int init_mic_redirect_device(std::string &failure) override {
       if (!mic_redirect) {
-        mic_redirect = mic_redirect_t::open(config::audio.virtual_sink);
+        mic_redirect = mic_redirect_t::open(config::audio.virtual_sink, config::audio.sink, failure);
       }
       return mic_redirect ? 0 : -1;
     }
 
+    /**
+     * @brief Stop and close the redirect device.
+     */
     void release_mic_redirect_device() override {
       mic_redirect.reset();
     }

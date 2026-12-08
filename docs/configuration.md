@@ -870,7 +870,9 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             On Windows, this can select a virtual device, such as Steam Streaming Speakers, so Sunshine can
             capture desktop audio while muting the speakers. See [audio_sink](#audio_sink).
             <br>
-            On macOS, the RA microphone redirect uses this setting as its output device, such as BlackHole 2ch.
+            On macOS, the RA microphone redirect uses this setting as its output device, such as BlackHole 16ch.
+            Use a different device from `audio_sink`, or the client hears its own microphone.
+            Sunshine does not redirect the microphone into the `audio_sink` device.
             <br>
             On Linux, the RA microphone redirect sends client microphone audio to this exact PulseAudio sink.
             Set `audio_sink` to a separate desktop sink. Do not use the same sink for capture and redirect.
@@ -913,6 +915,31 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
         <td>Example</td>
         <td colspan="2">@code{}
             stream_audio = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### stream_mic
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Whether to accept microphone audio from clients that send it. Sunshine plays it into
+            [virtual_sink](#virtual_sink), so host applications can record it.
+            @note{This option is only supported on FreeBSD, Linux, and macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            stream_mic = disabled
             @endcode</td>
     </tr>
 </table>

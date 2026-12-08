@@ -236,6 +236,24 @@ TEST_F(ConfigPersistenceTest, ParsesDscpTaggingOption) {
 }
 
 /**
+ * @brief Verify the client microphone option parses enabled and disabled values.
+ */
+TEST_F(ConfigPersistenceTest, ParsesStreamMicOption) {
+  const auto restore_stream_mic = util::fail_guard([original_stream_mic = config::audio.stream_mic]() {
+    config::audio.stream_mic = original_stream_mic;
+  });
+  const auto apps_file = config_file().parent_path() / "sunshine_test_config_apps.json";
+  ASSERT_EQ(file_handler::write_file(apps_file.string().c_str(), "{}"), 0);
+  config::stream.file_apps = apps_file.string();
+
+  config::apply_config_for_test("stream_mic = disabled\n");
+  EXPECT_FALSE(config::audio.stream_mic);
+
+  config::apply_config_for_test("stream_mic = enabled\n");
+  EXPECT_TRUE(config::audio.stream_mic);
+}
+
+/**
  * @brief Verify mixed-case boolean values update configuration correctly.
  */
 TEST_F(ConfigPersistenceTest, ParsesBooleanOptionsCaseInsensitively) {

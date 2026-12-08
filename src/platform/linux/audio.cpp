@@ -412,7 +412,7 @@ namespace platf {
        * @return -1 to report the playback error.
        */
       int fail() {
-        BOOST_LOG(warning) << "Microphone redirect stopped for ["sv << sink << "]: "sv << pa_strerror(pa_context_errno(context.get()));
+        BOOST_LOG(debug) << "Microphone redirect stopped for ["sv << sink << "]: "sv << pa_strerror(pa_context_errno(context.get()));
         failed = true;
         return -1;
       }
@@ -803,15 +803,18 @@ namespace platf {
 
       /**
        * @brief Open the configured mic sink without selecting a system default.
+       * @param failure Receives the reason when there is no safe route.
        * @return Zero when the backend starts or -1 if there is no safe route.
        */
-      int init_mic_redirect_device() override {
+      int init_mic_redirect_device(std::string &failure) override {
         const auto &sink = config::audio.virtual_sink;
         if (sink.empty() || config::audio.sink.empty() || sink == config::audio.sink || sink == "sink-sunshine-stereo"sv || sink == "sink-sunshine-surround51"sv || sink == "sink-sunshine-surround71"sv) {
+          failure = "set virtual_sink to a dedicated PulseAudio sink and audio_sink to a different desktop sink";
           return -1;
         }
         auto redirect = std::make_unique<mic_redirect_t>(sink);
         if (!redirect->start()) {
+          failure = "couldn't connect to PulseAudio for ["s + sink + ']';
           return -1;
         }
         mic_redirect = std::move(redirect);

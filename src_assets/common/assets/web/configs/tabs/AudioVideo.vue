@@ -75,6 +75,15 @@ const config = ref(props.config)
               default="true"
     ></Checkbox>
 
+    <!-- Client Microphone -->
+    <Checkbox v-if="platform !== 'windows'"
+              class="mb-3"
+              id="stream_mic"
+              locale-prefix="config"
+              v-model="config.stream_mic"
+              default="true"
+    ></Checkbox>
+
     <PlatformLayout :platform="platform">
       <template #windows>
         <!-- Externally Managed Audio -->

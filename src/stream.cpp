@@ -4,12 +4,15 @@
  */
 
 // standard includes
+#include <algorithm>
 #include <array>
 #include <cstring>
 #include <fstream>
 #include <future>
 #include <optional>
 #include <queue>
+#include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 // lib includes
@@ -36,9 +39,6 @@
 #include "system_tray.h"
 #include "thread_safe.h"
 #include "utility.h"
-
-#include <unordered_map>
-#include <unordered_set>
 
 constexpr int IDX_START_A = 0;  ///< Control-stream message index for the first stream-start packet.
 constexpr int IDX_START_B = 1;  ///< Control-stream message index for the second stream-start packet.
@@ -1515,7 +1515,6 @@ namespace stream {
         BOOST_LOG(debug) << "Microphone redirect session released"sv;
       }
       mic_device_initialized = false;
-      mic_audio_ref = {};
       mixer.clear();
       mixer_sources.clear();
     };
@@ -1565,12 +1564,13 @@ namespace stream {
         return;
       }
 
+      const auto source_address = net::normalize_address(source_endpoint.address());
       std::vector<std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t>> candidates;
       {
         std::lock_guard<std::mutex> lock(ctx.mic_session_mutex);
         for (const auto &[session_id, session] : ctx.mic_sessions) {
           (void) session_id;
-          if (session->client_address == source_endpoint.address()) {
+          if (session->client_address == source_address) {
             candidates.emplace_back(session);
           }
         }
@@ -1585,6 +1585,11 @@ namespace stream {
         return;
       }
 
+      // Sessions that last decrypted a packet from this exact endpoint are tried first.
+      std::ranges::stable_partition(candidates, [&source_endpoint](const auto &candidate) {
+        return candidate->source_endpoint == source_endpoint;
+      });
+
       std::vector<std::uint8_t> decoded_payload;
       std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t> mic_session;
       for (const auto &candidate : candidates) {
@@ -1597,6 +1602,7 @@ namespace stream {
       if (!mic_session || !mic_device_initialized) {
         return;
       }
+      mic_session->source_endpoint = source_endpoint;
 
       if (!mixer.add_source(mic_session->session_id)) {
         return;
@@ -1610,34 +1616,51 @@ namespace stream {
         timestamp_ms);
     };
 
-    auto last_mix_time = std::chrono::steady_clock::now();
+    constexpr std::chrono::milliseconds mic_frame_period {1000 * mic_mixer::frame_samples / mic_mixer::sample_rate};
+    auto next_mix_time = std::chrono::steady_clock::now();
+    auto next_mic_device_init = next_mix_time;
+    std::string reported_mic_device_failure;
+
+    auto report_mic_device_failure = [&](std::string failure) {
+      if (failure != reported_mic_device_failure) {
+        BOOST_LOG(warning) << "Microphone redirect: "sv << failure;
+        reported_mic_device_failure = std::move(failure);
+      }
+      next_mic_device_init = std::chrono::steady_clock::now() + 1s;
+    };
 
     while (!broadcast_shutdown_event->peek() && ctx.mic_socket_enabled.load()) {
       if (ctx.mic_session_count.load() == 0) {
         if (mic_device_initialized) {
           release_mic_device();
         }
+        mic_audio_ref = {};
+        reported_mic_device_failure.clear();
+        next_mic_device_init = std::chrono::steady_clock::now();
         std::this_thread::sleep_for(50ms);
         continue;
       }
 
       if (!mic_device_initialized) {
-        mic_audio_ref = audio::get_audio_ctx_ref();
-        if (audio::init_mic_device() == 0) {
-          mic_device_initialized = true;
-          BOOST_LOG(info) << "Microphone redirect device initialized"sv;
-        } else {
+        if (std::chrono::steady_clock::now() < next_mic_device_init) {
           std::this_thread::sleep_for(100ms);
           continue;
         }
+
+        std::string failure;
+        mic_audio_ref = audio::get_audio_ctx_ref();
+        if (audio::init_mic_device(failure) != 0) {
+          report_mic_device_failure(std::move(failure));
+          continue;
+        }
+        mic_device_initialized = true;
+        next_mix_time = std::chrono::steady_clock::now();
+        BOOST_LOG(debug) << "Microphone redirect device initialized"sv;
       }
 
       boost::system::error_code ec;
       const auto received_bytes = ctx.mic_sock.receive_from(asio::buffer(mic_recv_buffer), peer, 0, ec);
-      if (ec) {
-        // A muted client sends nothing. Do not wait indefinitely for a datagram.
-        std::this_thread::sleep_for(5ms);
-      } else if (received_bytes > sizeof(mic_packet_t)) {
+      if (!ec && received_bytes > sizeof(mic_packet_t)) {
         auto *header = reinterpret_cast<mic_packet_t *>(mic_recv_buffer.data());
         if (header->rtp.packetType == MIC_PACKET_TYPE_OPUS || header->rtp.packetType == MIC_PACKET_TYPE_OPUS_ALT) {
           uint16_t sequence_number = util::endian::little(header->rtp.sequenceNumber);
@@ -1652,12 +1675,25 @@ namespace stream {
         }
       }
 
-      auto now = std::chrono::steady_clock::now();
-      if (now - last_mix_time >= 20ms) {
-        last_mix_time = now;
-        if (auto mixed = mixer.mix_next_frame()) {
-          audio::write_mic_pcm(mixed->data(), mixed->size());
+      const auto now = std::chrono::steady_clock::now();
+      const std::int64_t overdue_frames = (now - next_mix_time) / mic_frame_period;
+      if (overdue_frames >= static_cast<std::int64_t>(mic_mixer::jitter_buffer_frames)) {
+        // After a stall, resume from the current frame instead of decoding audio that is already late.
+        mixer.skip_playout_frames(static_cast<std::size_t>(overdue_frames));
+        next_mix_time += overdue_frames * mic_frame_period;
+      }
+      while (mic_device_initialized && next_mix_time <= now) {
+        next_mix_time += mic_frame_period;
+        auto mixed = mixer.mix_next_frame();
+        if (mixed && audio::write_mic_pcm(mixed->data(), mixed->size()) < 0) {
+          release_mic_device();
+          report_mic_device_failure("the device stopped playing client microphone audio; reopening it"s);
         }
+      }
+
+      if (ec) {
+        // A muted client sends nothing. Do not wait indefinitely for a datagram.
+        std::this_thread::sleep_until(std::min(next_mix_time, now + 5ms));
       }
     }
   }
@@ -2318,6 +2354,10 @@ namespace stream {
 
     ctx.recv_thread = std::jthread {recvThread, std::ref(ctx)};
 
+    if (!config::audio.stream_mic) {
+      return 0;
+    }
+
     auto mic_port = net::map_port(MIC_STREAM_PORT);
     ctx.mic_sock.open(protocol, ec);
     if (!ec) {
@@ -2566,19 +2606,9 @@ namespace stream {
       if (--running_sessions == 0) {
         bool revert_display_config {config::video.dd.config_revert_on_disconnect};
         if (proc::proc.running()) {
-          // Desktop and other cmd-less apps are placebo: they have no child process, so they
-          // remain "running" forever after disconnect unless we clear them here. Real launched
-          // games keep running so a client can resume.
-          if (proc::proc.is_placebo()) {
-            BOOST_LOG(info) << "Clearing placebo app after last client disconnect"sv;
-            proc::proc.terminate();
-            revert_display_config = true;
-            input::terminate_gamepads();
-          } else {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-            system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
+          system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
 #endif
-          }
         } else {
           // We have no app running and also no clients anymore.
           revert_display_config = true;
@@ -2621,6 +2651,19 @@ namespace stream {
 
       session.audio.peer.address(addr);
       session.audio.peer.port(0);
+
+      if (session.enable_mic) {
+        std::lock_guard lock(session.broadcast_ref->mic_session_mutex);
+        session.broadcast_ref->mic_sessions[session.launch_session_id] = std::make_shared<broadcast_ctx_t::mic_session_ctx_t>(
+          session.launch_session_id,
+          session.audio.avRiKeyId,
+          net::normalize_address(addr),
+          std::optional<crypto::cipher::cbc_t>(std::in_place, session.audio.cipher.key, session.audio.cipher.padding)
+        );
+        session.broadcast_ref->mic_session_count.fetch_add(1);
+        session.mic_registered = true;
+        BOOST_LOG(info) << "Microphone session "sv << session.launch_session_id << " registered"sv;
+      }
 
       session.pingTimeout = std::chrono::steady_clock::now() + config::stream.ping_timeout;
 
@@ -2710,20 +2753,6 @@ namespace stream {
       session->audio.timestamp = 0;
 
       session->enable_mic = launch_session.enable_mic;
-      session->broadcast_ref = broadcast.ref();
-      if (session->enable_mic && session->broadcast_ref) {
-        std::lock_guard lock(session->broadcast_ref->mic_session_mutex);
-        auto reg = std::make_shared<broadcast_ctx_t::mic_session_ctx_t>(
-          session->launch_session_id,
-          session->audio.avRiKeyId,
-          session->localAddress,
-          std::optional<crypto::cipher::cbc_t>(std::in_place, session->audio.cipher.key, session->audio.cipher.padding)
-        );
-        session->broadcast_ref->mic_sessions[session->launch_session_id] = reg;
-        session->broadcast_ref->mic_session_count.fetch_add(1);
-        session->mic_registered = true;
-        BOOST_LOG(info) << "Microphone session "sv << session->launch_session_id << " registered"sv;
-      }
 
       session->control.peer = nullptr;
       session->state.store(state_e::STOPPED, std::memory_order_relaxed);

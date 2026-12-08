@@ -356,13 +356,13 @@ namespace audio {
     stream.mapping = params.mapping.data();
   }
 
-  int init_mic_device() {
+  int init_mic_device(std::string &failure) {
     auto ref = get_audio_ctx_ref();
     if (!ref || !ref->control) {
-      BOOST_LOG(debug) << "Audio context not active for microphone device init"sv;
+      failure = "host audio control is unavailable";
       return -1;
     }
-    return ref->control->init_mic_redirect_device();
+    return ref->control->init_mic_redirect_device(failure);
   }
 
   void release_mic_device() {

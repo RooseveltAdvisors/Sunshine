@@ -926,7 +926,7 @@ namespace platf {
      * @brief Write client microphone PCM samples into the host's virtual microphone.
      * @param samples Pointer to mono 16-bit 48kHz PCM samples.
      * @param frame_count Number of samples in the frame.
-     * @return Number of bytes written, or negative on error.
+     * @return 0 when the frame was queued or dropped, or -1 when the device failed and must be reopened.
      */
     virtual int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count) {
       (void) samples;
@@ -936,9 +936,11 @@ namespace platf {
 
     /**
      * @brief Initialize the virtual microphone device on the host.
-     * @return 0 on success, negative on failure.
+     * @param failure Receives the reason when the device cannot be opened.
+     * @return 0 on success, or -1 on failure.
      */
-    virtual int init_mic_redirect_device() {
+    virtual int init_mic_redirect_device(std::string &failure) {
+      failure = "client microphone redirect is not supported on this platform";
       return -1;
     }
 

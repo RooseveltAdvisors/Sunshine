@@ -29,6 +29,7 @@ extern "C" {
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
+#include "process.h"
 #include "rtsp.h"
 #include "stream.h"
 #include "sync.h"
@@ -57,6 +58,19 @@ namespace rtsp_stream {
       result += "a=rtpmap:98 H263-1998/90000\r\n";
     }
     return result;
+  }
+
+  /**
+   * @brief End a placebo app, such as Desktop, after its last stream has ended.
+   * @details A placebo app has no process whose exit would end it, so it would stay running with no client.
+   *          A pending launch keeps it for the client that is about to resume it.
+   * @param launch_pending Whether a launch or resume is waiting for its RTSP handshake.
+   */
+  void clear_placebo_app(bool launch_pending) {
+    if (!launch_pending && proc::proc.running() && proc::proc.is_placebo()) {
+      BOOST_LOG(info) << "Clearing placebo app after last client disconnect"sv;
+      proc::proc.terminate();
+    }
   }
 
   /**
@@ -613,6 +627,7 @@ namespace rtsp_stream {
 
     /**
      * @brief Clear launch sessions.
+     * @details When this clears the last stopped session, it also ends a placebo app that has no other client.
      * @param all If true, clear all sessions. Otherwise, only clear timed out and stopped sessions.
      * @examples
      * clear(false);
@@ -621,6 +636,7 @@ namespace rtsp_stream {
     void clear(bool all = true) {
       auto lg = _session_slots.lock();
 
+      bool cleared = false;
       for (auto i = _session_slots->begin(); i != _session_slots->end();) {
         auto &slot = *(*i);
         if (all || stream::session::state(slot) == stream::session::state_e::STOPPING) {
@@ -628,9 +644,14 @@ namespace rtsp_stream {
           stream::session::join(slot);
 
           i = _session_slots->erase(i);
+          cleared = true;
         } else {
           i++;
         }
+      }
+
+      if (!all && cleared && _session_slots->empty()) {
+        clear_placebo_app(static_cast<bool>(launch_event.view(0s)));
       }
     }
 
