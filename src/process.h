@@ -117,6 +117,17 @@ namespace proc {
      */
     int running();
 
+    /**
+     * @brief True when the active app has no command (Desktop-style placebo session).
+     *
+     * Placebo apps stay marked running after launch so a client can resume. Phone clients
+     * usually start fresh instead, so the last disconnect must clear placebo or the host
+     * stays BUSY with no peer.
+     */
+    bool is_placebo() const {
+      return placebo;
+    }
+
     ~proc_t();
 
     /**

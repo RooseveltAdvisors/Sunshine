@@ -2566,9 +2566,19 @@ namespace stream {
       if (--running_sessions == 0) {
         bool revert_display_config {config::video.dd.config_revert_on_disconnect};
         if (proc::proc.running()) {
+          // Desktop and other cmd-less apps are placebo: they have no child process, so they
+          // remain "running" forever after disconnect unless we clear them here. Real launched
+          // games keep running so a client can resume.
+          if (proc::proc.is_placebo()) {
+            BOOST_LOG(info) << "Clearing placebo app after last client disconnect"sv;
+            proc::proc.terminate();
+            revert_display_config = true;
+            input::terminate_gamepads();
+          } else {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-          system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
+            system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
 #endif
+          }
         } else {
           // We have no app running and also no clients anymore.
           revert_display_config = true;
