@@ -804,7 +804,11 @@ namespace config {
     {},  // audio_sink
     {},  // virtual_sink
     true,  // stream audio
+#ifdef _WIN32
+    false,  // stream_mic
+#else
     true,  // stream_mic
+#endif
     true,  // install_steam_drivers
     false,  // external_audio
   };
@@ -1814,7 +1818,9 @@ namespace config {
     string_f(vars, "audio_sink", audio.sink);
     string_f(vars, "virtual_sink", audio.virtual_sink);
     bool_f(vars, "stream_audio", audio.stream);
+#ifndef _WIN32
     bool_f(vars, "stream_mic", audio.stream_mic);
+#endif
     bool_f(vars, "install_steam_audio_drivers", audio.install_steam_drivers);
     bool_f(vars, "external_audio", audio.external_audio);
 

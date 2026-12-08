@@ -417,6 +417,23 @@ TEST_F(RtspPlaceboTest, LastDisconnectEndsPlaceboAppUnlessALaunchIsPending) {
   EXPECT_EQ(proc::proc.running(), 0);
 }
 
+/**
+ * @brief A placebo app ends when the launch that kept it running expires before any client connects.
+ */
+TEST_F(RtspPlaceboTest, ExpiredLaunchEndsPlaceboAppWithoutSessions) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+  EXPECT_EQ(rtsp_stream::session_count(), 0);
+  EXPECT_EQ(proc::proc.running(), 42);
+
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 0);
+}
+
 #ifndef _WIN32
 /**
  * @brief The last disconnect leaves an app whose process still runs, so its client can resume it.

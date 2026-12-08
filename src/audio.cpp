@@ -373,11 +373,12 @@ namespace audio {
     ref->control->release_mic_redirect_device();
   }
 
-  int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count) {
+  int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure) {
     auto ref = get_audio_ctx_ref();
     if (!ref || !ref->control) {
+      failure = "host audio control is unavailable";
       return -1;
     }
-    return ref->control->write_mic_pcm(samples, frame_count);
+    return ref->control->write_mic_pcm(samples, frame_count, failure);
   }
 }  // namespace audio

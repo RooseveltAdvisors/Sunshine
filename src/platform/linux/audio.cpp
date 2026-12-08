@@ -348,16 +348,14 @@ namespace platf {
        * @brief Advance playback and submit one mono PCM frame when there is room.
        * @param samples Signed 16-bit PCM samples at 48 kHz.
        * @param count Number of samples in the frame.
+       * @param failure Receives the sink and the cause on a playback error.
        * @return Zero for normal operation, including dropped frames, or -1 on a playback error.
        */
-      int write(const std::int16_t *samples, std::size_t count) {
-        if (failed) {
-          return -1;
-        }
+      int write(const std::int16_t *samples, std::size_t count, std::string &failure) {
         for (int i = 0; i < 4; ++i) {
           const auto dispatched = pa_mainloop_iterate(loop.get(), 0, nullptr);
           if (dispatched < 0) {
-            return fail();
+            return fail(failure);
           }
           if (!dispatched) {
             break;
@@ -365,7 +363,7 @@ namespace platf {
         }
         const auto context_state = pa_context_get_state(context.get());
         if (!PA_CONTEXT_IS_GOOD(context_state)) {
-          return fail();
+          return fail(failure);
         }
         if (context_state != PA_CONTEXT_READY) {
           return 0;
@@ -377,19 +375,20 @@ namespace platf {
           const auto flags = static_cast<pa_stream_flags_t>(PA_STREAM_DONT_MOVE | PA_STREAM_ADJUST_LATENCY);
           stream.reset(pa_stream_new(context.get(), "client microphone", &spec, nullptr));
           if (!stream || pa_stream_connect_playback(stream.get(), sink.c_str(), &buffer, flags, nullptr, nullptr) < 0) {
-            return fail();
+            return fail(failure);
           }
         }
         const auto stream_state = pa_stream_get_state(stream.get());
         if (!PA_STREAM_IS_GOOD(stream_state)) {
-          return fail();
+          return fail(failure);
         }
         if (stream_state != PA_STREAM_READY) {
           return 0;
         }
         const char *device = pa_stream_get_device_name(stream.get());
         if (!device || sink != device) {
-          return fail();
+          failure = "couldn't play into ["s + sink + "]: PulseAudio chose [" + (device ? device : "") + ']';
+          return -1;
         }
         if (!ready) {
           BOOST_LOG(info) << "Microphone redirect: client microphone plays into ["sv << sink << ']';
@@ -398,22 +397,22 @@ namespace platf {
         const auto bytes = count * sizeof(*samples);
         const auto writable = pa_stream_writable_size(stream.get());
         if (writable == std::size_t(-1)) {
-          return fail();
+          return fail(failure);
         }
         if (pa_stream_is_suspended(stream.get()) || writable < bytes) {
           return 0;
         }
-        return pa_stream_write(stream.get(), samples, bytes, nullptr, 0, PA_SEEK_RELATIVE) < 0 ? fail() : 0;
+        return pa_stream_write(stream.get(), samples, bytes, nullptr, 0, PA_SEEK_RELATIVE) < 0 ? fail(failure) : 0;
       }
 
     private:
       /**
-       * @brief Stop using this sink for the rest of the redirect session.
+       * @brief Describe the PulseAudio error that stopped playback into this sink.
+       * @param failure Receives the sink and the PulseAudio error.
        * @return -1 to report the playback error.
        */
-      int fail() {
-        BOOST_LOG(debug) << "Microphone redirect stopped for ["sv << sink << "]: "sv << pa_strerror(pa_context_errno(context.get()));
-        failed = true;
+      int fail(std::string &failure) {
+        failure = "couldn't play into ["s + sink + "]: " + pa_strerror(pa_context_errno(context.get()));
         return -1;
       }
 
@@ -422,7 +421,6 @@ namespace platf {
       ctx_t context;  ///< Separate context from desktop capture.
       util::safe_ptr<pa_stream, &pa_stream_unref> stream;  ///< Mono playback stream.
       bool ready = false;  ///< Whether the exact playback route has been verified.
-      bool failed = false;  ///< Whether this session must stop submitting PCM.
     };
 
     /**
@@ -825,10 +823,15 @@ namespace platf {
        * @brief Submit client microphone PCM to the configured sink.
        * @param samples Decoded mono samples.
        * @param frame_count Number of samples in the frame.
+       * @param failure Receives the sink and the cause if the route failed.
        * @return Zero during normal playback or -1 if the route failed.
        */
-      int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count) override {
-        return mic_redirect ? mic_redirect->write(samples, frame_count) : -1;
+      int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure) override {
+        if (!mic_redirect) {
+          failure = "the microphone redirect device is not open";
+          return -1;
+        }
+        return mic_redirect->write(samples, frame_count, failure);
       }
 
       /**

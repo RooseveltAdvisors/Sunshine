@@ -149,9 +149,10 @@ namespace audio {
    * @brief Write client microphone PCM samples into the host's virtual microphone.
    * @param samples Pointer to mono 16-bit 48kHz PCM samples.
    * @param frame_count Number of samples in the frame.
+   * @param failure Receives the reason when the device failed.
    * @return 0 when the frame was queued or dropped, or -1 when the device failed and must be reopened.
    */
-  int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count);
+  int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure);
 
   /**
    * @brief Initialize the host virtual microphone device.

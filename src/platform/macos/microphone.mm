@@ -83,6 +83,7 @@ namespace platf {
   struct mic_redirect_t {
     AudioComponentInstance unit {};
     AudioDeviceID device_id { kAudioObjectUnknown };
+    std::string device_name;  ///< Name of the output device, for failure reports.
     Float64 sample_rate { 48000.0 };
     TPCircularBuffer ring {};
     UInt32 channels { 2 };
@@ -287,6 +288,7 @@ namespace platf {
       }
 
       self->device_id = device;
+      self->device_name = device_name;
       self->sample_rate = device_sample_rate;
 
       format = {};
@@ -315,11 +317,13 @@ namespace platf {
      * @brief Queue one frame of client microphone audio for the device.
      * @param samples Mono 48 kHz samples, copied to every channel of the device.
      * @param frame_count Number of samples in the frame.
+     * @param failure Receives the reason when the device failed.
      * @return 0 when the frame was queued or dropped, or -1 when the device failed and must be reopened.
      */
     int
-    write_pcm(const std::int16_t *samples, std::size_t frame_count) {
+    write_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure) {
       if (!unit || !is_device_alive()) {
+        failure = "["s + device_name + "] stopped or was removed";
         return -1;
       }
       std::size_t out_frames = frame_count;
@@ -440,10 +444,15 @@ namespace platf {
      * @brief Queue client microphone audio for the open redirect device.
      * @param samples Mono 48 kHz samples.
      * @param frame_count Number of samples in the frame.
+     * @param failure Receives the reason when the device failed.
      * @return 0 when the frame was queued or dropped, or -1 when the device failed and must be reopened.
      */
-    int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count) override {
-      return mic_redirect ? mic_redirect->write_pcm(samples, frame_count) : -1;
+    int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure) override {
+      if (!mic_redirect) {
+        failure = "the microphone redirect device is not open";
+        return -1;
+      }
+      return mic_redirect->write_pcm(samples, frame_count, failure);
     }
 
     /**

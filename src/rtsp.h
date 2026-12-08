@@ -145,4 +145,16 @@ namespace rtsp_stream {
    * @brief Runs the RTSP server loop.
    */
   void start();
+
+#ifdef SUNSHINE_TESTS
+  /**
+   * @brief Test-only access to RTSP launch session timeouts.
+   */
+  namespace test_support {
+    /**
+     * @brief Expire the pending launch session, as its timeout does when the client never connects.
+     */
+    void expire_launch_session();
+  }  // namespace test_support
+#endif
 }  // namespace rtsp_stream

@@ -236,7 +236,7 @@ TEST_F(ConfigPersistenceTest, ParsesDscpTaggingOption) {
 }
 
 /**
- * @brief Verify the client microphone option parses enabled and disabled values.
+ * @brief Verify the client microphone option parses enabled and disabled values, and stays off on Windows.
  */
 TEST_F(ConfigPersistenceTest, ParsesStreamMicOption) {
   const auto restore_stream_mic = util::fail_guard([original_stream_mic = config::audio.stream_mic]() {
@@ -250,7 +250,11 @@ TEST_F(ConfigPersistenceTest, ParsesStreamMicOption) {
   EXPECT_FALSE(config::audio.stream_mic);
 
   config::apply_config_for_test("stream_mic = enabled\n");
+#ifdef _WIN32
+  EXPECT_FALSE(config::audio.stream_mic) << "Windows has no microphone redirect, so it never offers the microphone stream";
+#else
   EXPECT_TRUE(config::audio.stream_mic);
+#endif
 }
 
 /**

@@ -588,12 +588,25 @@ namespace rtsp_stream {
       raised_timer.expires_after(config::stream.ping_timeout);
       raised_timer.async_wait([this](const boost::system::error_code &ec) {
         if (!ec) {
-          auto discarded = launch_event.pop(0s);
-          if (discarded) {
-            BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
-          }
+          session_expire();
         }
       });
+    }
+
+    /**
+     * @brief Discard the pending launch session after its client failed to connect in time.
+     * @details When no session remains either, this also ends a placebo app that has no other client.
+     */
+    void session_expire() {
+      auto discarded = launch_event.pop(0s);
+      if (discarded) {
+        BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
+
+        auto lg = _session_slots.lock();
+        if (_session_slots->empty()) {
+          clear_placebo_app(static_cast<bool>(launch_event.view(0s)));
+        }
+      }
     }
 
     /**
@@ -759,6 +772,14 @@ namespace rtsp_stream {
     server.clear_by_cert(cert);
     input::terminate_gamepads(cert);
   }
+
+#ifdef SUNSHINE_TESTS
+  namespace test_support {
+    void expire_launch_session() {
+      server.session_expire();
+    }
+  }  // namespace test_support
+#endif
 
   /**
    * @brief Send the serialized response over the active socket.

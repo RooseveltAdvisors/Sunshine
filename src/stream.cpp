@@ -1685,9 +1685,10 @@ namespace stream {
       while (mic_device_initialized && next_mix_time <= now) {
         next_mix_time += mic_frame_period;
         auto mixed = mixer.mix_next_frame();
-        if (mixed && audio::write_mic_pcm(mixed->data(), mixed->size()) < 0) {
+        std::string failure;
+        if (mixed && audio::write_mic_pcm(mixed->data(), mixed->size(), failure) < 0) {
           release_mic_device();
-          report_mic_device_failure("the device stopped playing client microphone audio; reopening it"s);
+          report_mic_device_failure(std::move(failure));
         }
       }
 
@@ -2607,7 +2608,9 @@ namespace stream {
         bool revert_display_config {config::video.dd.config_revert_on_disconnect};
         if (proc::proc.running()) {
 #if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-          system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
+          if (!proc::proc.is_placebo()) {
+            system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
+          }
 #endif
         } else {
           // We have no app running and also no clients anymore.
