@@ -2,16 +2,16 @@
  * @file src/platform/macos/microphone.mm
  * @brief Definitions for microphone capture on macOS.
  */
-#import <AudioToolbox/AudioToolbox.h>
-#import <CoreAudio/CoreAudio.h>
-
 #include <algorithm>
 #include <atomic>
+#import <AudioToolbox/AudioToolbox.h>
+#import <CoreAudio/CoreAudio.h>
 #include <cstring>
 #include <thread>
 #include <vector>
 
 // local includes
+#include "src/audio.h"
 #include "src/config.h"
 #include "src/logging.h"
 #include "src/platform/common.h"
@@ -26,6 +26,9 @@ namespace platf {
    */
   struct av_mic_t: public mic_t {
     AVAudio *av_audio_capture {};  ///< AV audio capture.
+    double bytes_per_ms = 0;  ///< Ring buffer bytes per millisecond of audio, for reporting lost audio.
+    std::chrono::steady_clock::time_point last_drop_report {};  ///< When lost audio was last reported.
+    double pending_dropped_ms = 0;  ///< Audio lost since the last report, in milliseconds.
 
     ~av_mic_t() override {
       [av_audio_capture release];
@@ -69,6 +72,11 @@ namespace platf {
         remaining -= toCopy;
       }
 
+      const auto dropped_bytes = [av_audio_capture takeDroppedBytes];
+      const double dropped_ms = bytes_per_ms > 0 ? dropped_bytes / bytes_per_ms : 0;
+      if (auto report = audio::lost_audio_report(dropped_ms, "capture fell behind and the ring buffer filled"sv, std::chrono::steady_clock::now(), last_drop_report, pending_dropped_ms)) {
+        BOOST_LOG(warning) << *report;
+      }
       return capture_e::ok;
     }
   };
@@ -82,18 +90,18 @@ namespace platf {
    */
   struct mic_redirect_t {
     AudioComponentInstance unit {};
-    AudioDeviceID device_id { kAudioObjectUnknown };
+    AudioDeviceID device_id {kAudioObjectUnknown};
     std::string device_name;  ///< Name of the output device, for failure reports.
-    Float64 sample_rate { 48000.0 };
+    Float64 sample_rate {48000.0};
     TPCircularBuffer ring {};
-    UInt32 channels { 2 };
-    std::atomic<bool> stopping { false };
-    std::atomic<int> active_renders { 0 };
+    UInt32 channels {2};
+    std::atomic<bool> stopping {false};
+    std::atomic<int> active_renders {0};
 
     ~mic_redirect_t() {
       stopping.store(true, std::memory_order_release);
       if (unit) {
-        AURenderCallbackStruct empty_cb { nullptr, nullptr };
+        AURenderCallbackStruct empty_cb {nullptr, nullptr};
         AudioUnitSetProperty(unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &empty_cb, sizeof(empty_cb));
         AudioOutputUnitStop(unit);
         AudioUnitUninitialize(unit);
@@ -107,7 +115,7 @@ namespace platf {
     }
 
     bool
-    is_device_alive() const {
+      is_device_alive() const {
       if (device_id == kAudioObjectUnknown) {
         return false;
       }
@@ -125,8 +133,8 @@ namespace platf {
     }
 
     static std::string
-    string_property(AudioDeviceID device, AudioObjectPropertySelector selector) {
-      AudioObjectPropertyAddress address { selector, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+      string_property(AudioDeviceID device, AudioObjectPropertySelector selector) {
+      AudioObjectPropertyAddress address {selector, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
       CFStringRef value = nullptr;
       UInt32 size = sizeof(value);
       if (AudioObjectGetPropertyData(device, &address, 0, nullptr, &size, &value) != noErr || !value) {
@@ -136,8 +144,7 @@ namespace platf {
       std::string text(utf8_max, '\0');
       if (CFStringGetCString(value, text.data(), utf8_max, kCFStringEncodingUTF8)) {
         text.resize(std::strlen(text.c_str()));
-      }
-      else {
+      } else {
         text.clear();
       }
       CFRelease(value);
@@ -150,8 +157,8 @@ namespace platf {
      * @return Matching output device, or kAudioObjectUnknown when missing.
      */
     static AudioDeviceID
-    find_device(const std::string &wanted) {
-      AudioObjectPropertyAddress address { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
+      find_device(const std::string &wanted) {
+      AudioObjectPropertyAddress address {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
       UInt32 size = 0;
       if (AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &address, 0, nullptr, &size) != noErr) {
         return kAudioObjectUnknown;
@@ -163,7 +170,7 @@ namespace platf {
 
       // Pass 1: exact match on Device UID
       for (auto device : devices) {
-        AudioObjectPropertyAddress streams { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
+        AudioObjectPropertyAddress streams {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
         UInt32 streams_size = 0;
         if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &streams_size) != noErr || streams_size == 0) {
           continue;
@@ -174,7 +181,7 @@ namespace platf {
       }
       // Pass 2: match on Device Name
       for (auto device : devices) {
-        AudioObjectPropertyAddress streams { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
+        AudioObjectPropertyAddress streams {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
         UInt32 streams_size = 0;
         if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &streams_size) != noErr || streams_size == 0) {
           continue;
@@ -187,7 +194,7 @@ namespace platf {
     }
 
     static OSStatus
-    render(void *self_ptr, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32, AudioBufferList *data) {
+      render(void *self_ptr, AudioUnitRenderActionFlags *, const AudioTimeStamp *, UInt32, UInt32, AudioBufferList *data) {
       auto *self = static_cast<mic_redirect_t *>(self_ptr);
       if (!self || self->stopping.load(std::memory_order_acquire)) {
         if (data && data->mNumberBuffers > 0) {
@@ -229,7 +236,7 @@ namespace platf {
      * @return The started redirect, or nullptr on failure.
      */
     static std::unique_ptr<mic_redirect_t>
-    open(const std::string &wanted, const std::string &capture_sink, std::string &failure) {
+      open(const std::string &wanted, const std::string &capture_sink, std::string &failure) {
       if (wanted.empty()) {
         failure = "set virtual_sink to the output device for client microphone audio";
         return nullptr;
@@ -246,7 +253,7 @@ namespace platf {
         return nullptr;
       }
 
-      AudioComponentDescription description { kAudioUnitType_Output, kAudioUnitSubType_HALOutput, kAudioUnitManufacturer_Apple };
+      AudioComponentDescription description {kAudioUnitType_Output, kAudioUnitSubType_HALOutput, kAudioUnitManufacturer_Apple};
       auto self = std::make_unique<mic_redirect_t>();
       if (AudioComponentInstanceNew(AudioComponentFindNext(nullptr, &description), &self->unit) != noErr) {
         self->unit = nullptr;
@@ -286,7 +293,7 @@ namespace platf {
       format.mBitsPerChannel = 32;
       format.mFramesPerPacket = 1;
       format.mBytesPerFrame = format.mBytesPerPacket = self->channels * sizeof(float);
-      AURenderCallbackStruct callback { render, self.get() };
+      AURenderCallbackStruct callback {render, self.get()};
       ok = ok && AudioUnitSetProperty(self->unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof(format)) == noErr &&
            AudioUnitSetProperty(self->unit, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof(callback)) == noErr &&
            AudioUnitInitialize(self->unit) == noErr &&
@@ -308,7 +315,7 @@ namespace platf {
      * @return 0 when the frame was queued or dropped, or -1 when the device failed and must be reopened.
      */
     int
-    write_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure) {
+      write_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure) {
       if (!unit || !is_device_alive()) {
         failure = "["s + device_name + "] stopped or was removed";
         return -1;
@@ -368,6 +375,7 @@ namespace platf {
     std::unique_ptr<mic_t> microphone(const std::uint8_t *mapping, int channels, std::uint32_t sample_rate, std::uint32_t frame_size, bool continuous_audio, bool host_audio_enabled) override {
       auto mic = std::make_unique<av_mic_t>();
       mic->av_audio_capture = [[AVAudio alloc] init];
+      mic->bytes_per_ms = sample_rate * channels * sizeof(float) / 1000.0;
 
       // Set the host audio enabled flag from the stream configuration
       mic->av_audio_capture.hostAudioEnabled = host_audio_enabled ? YES : NO;

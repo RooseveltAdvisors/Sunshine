@@ -31,16 +31,13 @@ See [Docker](../DOCKER_README.md) for more information.
 ### FreeBSD
 
 #### Install
-1. Download the appropriate package for your architecture
+1. Download a `Sunshine-FreeBSD-*.pkg` package compatible with your FreeBSD version and architecture from the
+   [latest release assets](https://github.com/SunshineStream/Sunshine/releases/latest).
 
-   | Architecture  | Package                                                                                                                                |
-   |---------------|----------------------------------------------------------------------------------------------------------------------------------------|
-   | amd64/x86_64  | [Sunshine-FreeBSD-14.4-amd64.pkg](https://github.com/SunshineStream/Sunshine/releases/latest/download/Sunshine-FreeBSD-14.3-amd64.pkg)     |
-   | arm64/aarch64 | [Sunshine-FreeBSD-14.4-aarch64.pkg](https://github.com/SunshineStream/Sunshine/releases/latest/download/Sunshine-FreeBSD-14.3-aarch64.pkg) |
-
-2. Open terminal and run the following command.
+2. Open a terminal in the download directory and run the following command, replacing `<downloaded-package>` with
+   the package filename without its `.pkg` extension.
    ```sh
-   sudo pkg install ./Sunshine-FreeBSD-14.4-{arch}.pkg
+   sudo pkg install './<downloaded-package>.pkg'
    ```
 
 #### Uninstall
@@ -398,17 +395,11 @@ standard macOS synthetic-input permission path.
 
 #### DMG
 
-Prebuilt DMG packages require macOS 15.0 (Sequoia) or newer.
+The prebuilt DMG requires an Apple Silicon Mac with macOS 15.0 (Sequoia) or newer.
 
 ##### Install
 
-1. Download and install based on your architecture:
-
-   | Architecture          | Package                                                                                                                |
-   |-----------------------|------------------------------------------------------------------------------------------------------------------------|
-   | arm64 (Apple Silicon) | [Sunshine-macOS-arm64.dmg](https://github.com/SunshineStream/Sunshine/releases/latest/download/Sunshine-macOS-arm64.dmg)   |
-   | x86_64 (Intel)        | [Sunshine-macOS-x86_64.dmg](https://github.com/SunshineStream/Sunshine/releases/latest/download/Sunshine-macOS-x86_64.dmg) |
-
+1. Download [Sunshine-macOS-arm64.dmg](https://github.com/SunshineStream/Sunshine/releases/latest/download/Sunshine-macOS-arm64.dmg).
 2. Open the downloaded `.dmg` file.
 3. Drag `Sunshine.app` into the `Applications` folder.
 4. Eject the disk image.
@@ -738,6 +729,8 @@ All shortcuts start with `Ctrl+Alt+Shift`, just like Moonlight.
   the name "Desktop" and "desktop.png" as the image path.
   Apps with neither a command nor detached commands end when the last client disconnects, running their preparation
   undo commands. A pending launch or resume keeps the app active until the client connects or the request times out.
+  If a launch is cleared or times out before any stream starts, Desktop also ends, restores the display configuration,
+  and releases virtual gamepads. Applications with a command or detached commands remain available for resume.
 * If inputs (mouse, keyboard, gamepads...) aren't working after connecting:
 
   * On FreeBSD/Linux, add the user running sunshine to the `input` group.
@@ -751,7 +744,7 @@ All shortcuts start with `Ctrl+Alt+Shift`, just like Moonlight.
 
 
 ### HDR Support
-Streaming HDR content is officially supported on Windows hosts and experimentally supported for Linux hosts.
+Streaming HDR content is officially supported on Windows hosts and experimentally supported for Linux and macOS hosts.
 
 * General HDR support information and requirements:
 
@@ -782,6 +775,12 @@ Additional information:
 
   @seealso{[Arch wiki on HDR Support for Linux](https://wiki.archlinux.org/title/HDR_monitor_support) and
   [Reddit Guide for HDR Support for AMD GPUs](https://www.reddit.com/r/linux_gaming/comments/10m2gyx/guide_alpha_test_hdr_on_linux)}
+  }
+
+  @tab{ macOS |:|
+  - Experimental HDR streaming is supported on Apple Silicon Macs running macOS 15.0 or newer with ScreenCaptureKit and VideoToolbox HEVC Main10.
+  - Enable **High Dynamic Range** in macOS System Settings -> Displays for the streamed monitor (or HDR-capable dummy plug) and enable HDR in your Moonlight client settings.
+  - Sunshine automatically falls back to SDR if ScreenCaptureKit HDR capture cannot start on the active display configuration.
   }
 }
 

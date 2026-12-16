@@ -14,8 +14,8 @@ class Sunshine < Formula
   GCC_FORMULA = "gcc@#{GCC_VERSION}".freeze
   LLVM_PROFILE_FILE_ENV = "LLVM_PROFILE_FILE".freeze
   TEST_BINARY = "test_sunshine".freeze
+  TEST_FFMPEG_FILE = "ffmpeg".freeze
   TEST_RESULTS_XML = "tests/test_results.xml".freeze
-  IS_UPSTREAM_REPO = ENV.fetch("GITHUB_REPOSITORY", "") == "SunshineStream/Sunshine"
 
   desc "@PROJECT_DESCRIPTION@"
   homepage "@PROJECT_HOMEPAGE_URL@"
@@ -46,9 +46,6 @@ class Sunshine < Formula
   option "with-static-boost", "Enable static link of Boost libraries"
   option "without-static-boost", "Disable static link of Boost libraries" # default option
 
-  # Keep coverage instrumentation in the test binary after test-bot rebuilds the formula from its bottle.
-  skip_clean "bin/#{TEST_BINARY}" if IS_UPSTREAM_REPO
-
   depends_on "cmake" => :build
   depends_on "doxygen" => :build if build.with? "docs"
   depends_on "graphviz" => :build if build.with? "docs"
@@ -56,7 +53,6 @@ class Sunshine < Formula
   depends_on "pkgconf" => :build
   depends_on "boost"
   depends_on "curl"
-  depends_on "icu4c@79"
   depends_on "miniupnpc"
   depends_on "openssl@4"
   depends_on "opus"
@@ -119,6 +115,9 @@ class Sunshine < Formula
 
   conflicts_with "sunshine-beta", because: "sunshine and sunshine-beta cannot be installed at the same time"
 
+  # Keep coverage instrumentation in the test binary after test-bot rebuilds the formula from its bottle.
+  skip_clean "bin/#{TEST_BINARY}"
+
   fails_with :clang do
     build 1400
     cause "Requires C++23 support"
@@ -173,6 +172,12 @@ class Sunshine < Formula
     args << "-DCMAKE_CUDA_TOOLKIT_ROOT_DIR:PATH=#{cuda_path.opt_libexec}"
     args << "-DCMAKE_CUDA_HOST_COMPILER=#{gcc_path.opt_bin}/gcc-#{GCC_VERSION}"
     ohai "CUDA enabled with nvcc at: #{nvcc_path}"
+  end
+
+  ## @brief Check the repository at runtime before enabling CI-only test artifacts.
+  ## @return Whether the current repository is upstream Sunshine or the RA fork.
+  def ci_repo?
+    %w[SunshineStream/Sunshine RooseveltAdvisors/Sunshine].include?(ENV.fetch("GITHUB_REPOSITORY", ""))
   end
 
   def release_homebrew_testpath
@@ -289,18 +294,24 @@ class Sunshine < Formula
 
   def collect_test_artifacts
     artifact_dir = release_homebrew_testpath
-    return unless IS_UPSTREAM_REPO
+    return unless ci_repo?
     return unless artifact_dir
 
     coverage_buildpath = OS.mac? ? buildpath.realpath : HOMEBREW_TEMP/"coverage"
     mkdir_p artifact_dir
     (artifact_dir/COVERAGE_BUILDPATH_FILE).write coverage_buildpath.to_s
+
+    # The round-trip tests decode with ffmpeg from the build-deps tools archive. Stage it with the
+    # test artifacts before the build tree is removed, so it stays out of the bottle.
+    ffmpeg_tools = buildpath.glob("build/_deps/ffmpeg-*/*-ffmpeg-tools/ffmpeg/bin/ffmpeg")
+    odie "Expected one FFmpeg tools executable, found #{ffmpeg_tools.length}" if ffmpeg_tools.length != 1
+    cp ffmpeg_tools.first, artifact_dir/TEST_FFMPEG_FILE, preserve: true
   end
 
   ## @brief Configure the bundled tests and platform coverage tooling.
   ## @param args CMake arguments to extend.
   def add_test_args(args)
-    unless IS_UPSTREAM_REPO
+    unless ci_repo?
       args << "-DBUILD_TESTS=OFF"
       ohai "Building tests: disabled"
       return
@@ -321,9 +332,9 @@ class Sunshine < Formula
     ohai "Building tests: enabled"
   end
 
-  ## @brief Install the test binary and fixtures used by the upstream Homebrew jobs.
+  ## @brief Install the test binary and fixtures used by the Homebrew CI jobs.
   def install_test_fixtures
-    return unless IS_UPSTREAM_REPO
+    return unless ci_repo?
 
     bin.install "build/tests/#{TEST_BINARY}"
 
@@ -331,26 +342,11 @@ class Sunshine < Formula
     %w[docs src src_assets test_assets].each do |directory|
       test_runtime.install "build/tests/#{directory}"
     end
-    boost_test_fixtures = %w[
-      cmake/compile_definitions/macos.cmake
-      cmake/dependencies/Boost_Sunshine.cmake
-      cmake/macros/common.cmake
-      cmake/prep/options.cmake
-      package-lock.cmake
-      packaging/linux/Arch/PKGBUILD
-      packaging/linux/copr/Sunshine.spec
-      packaging/linux/flatpak/modules/boost.json
+    test_fixtures = %w[
       packaging/linux/flatpak/scripts/additional-install.sh
-      scripts/linux_build.sh
       tests/scripts/test_additional_install.sh
     ]
-    if OS.mac?
-      boost_test_fixtures += %w[
-        .github/workflows/ci-macos.yml
-        scripts/macos_build.sh
-      ]
-    end
-    boost_test_fixtures.each do |fixture|
+    test_fixtures.each do |fixture|
       (test_runtime/Pathname.new(fixture).dirname).install "build/tests/#{fixture}"
     end
     test_runtime.install "sunshine.png"
@@ -413,18 +409,6 @@ class Sunshine < Formula
     else
       args << "-DBOOST_USE_STATIC=ON"
       ohai "Enabled statically linking Boost libraries"
-
-      unless formula_any_version_installed?("icu4c")
-        odie <<~EOS
-          icu4c must be installed to link against static Boost libraries,
-          either install icu4c or use brew install sunshine --with-static-boost instead
-        EOS
-      end
-      ENV.append "CXXFLAGS", "-I#{formula_opt_include("icu4c")}"
-      icu4c_lib_path = formula_opt_lib("icu4c").to_s
-      ENV.append "LDFLAGS", "-L#{icu4c_lib_path}"
-      ENV["LIBRARY_PATH"] = icu4c_lib_path
-      ohai "Linking against ICU libraries at: #{icu4c_lib_path}"
     end
 
     add_cuda_args(args)
@@ -485,7 +469,7 @@ class Sunshine < Formula
       assert_path_exists lib/"modules-load.d/60-sunshine.conf"
     end
 
-    if IS_UPSTREAM_REPO
+    if ci_repo?
       artifact_dir = release_homebrew_testpath
       if artifact_dir
         coverage_buildpath = artifact_dir/COVERAGE_BUILDPATH_FILE
@@ -493,8 +477,6 @@ class Sunshine < Formula
         assert_path_exists coverage_buildpath
         assert_path_exists bin/TEST_BINARY
         assert_path_exists test_runtime/"docs/getting_started.md"
-        assert_path_exists test_runtime/"cmake/dependencies/Boost_Sunshine.cmake"
-        assert_path_exists test_runtime/"scripts/macos_build.sh" if OS.mac?
         assert_path_exists test_runtime/"src/config.cpp"
         assert_path_exists test_runtime/"src_assets/common/assets/web/public/assets/locale/en.json"
         assert_path_exists test_runtime/"test_assets/web/images/logo-sunshine.svg"

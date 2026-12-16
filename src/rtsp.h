@@ -92,7 +92,7 @@ namespace rtsp_stream {
     uint32_t control_connect_data;  ///< Client-provided token used when connecting the control channel.
 
     bool host_audio;  ///< Whether host audio should be played locally.
-    bool enable_mic { false };  ///< Whether client microphone streaming is enabled.
+    bool enable_mic {false};  ///< Whether client microphone streaming is enabled.
     std::string unique_id;  ///< Moonlight client unique identifier for this launch request.
     int width;  ///< Frame or display width in pixels.
     int height;  ///< Frame or display height in pixels.
@@ -127,9 +127,16 @@ namespace rtsp_stream {
 
   /**
    * @brief Clear state for the specified launch session.
+   * @details If no stream started, also releases an idle Desktop app and its display and input state.
    * @param launch_session_id The ID of the session to clear.
    */
   void launch_session_clear(uint32_t launch_session_id);
+
+  /**
+   * @brief End an idle Desktop app unless a launch is waiting to connect.
+   * @details Serializes cleanup with launch acceptance and preserves real applications for resume.
+   */
+  void clear_placebo_app();
 
   /**
    * @brief Get the number of active sessions.

@@ -66,14 +66,14 @@ namespace rtsp_stream {
   }
 
   /**
-   * @brief End a placebo app, such as Desktop, after its last stream has ended.
+   * @brief End an idle placebo app, such as Desktop, when no stream or pending launch needs it.
    * @details Desktop has neither a command nor detached commands, so it would stay running with no client.
    *          A pending launch keeps it for the client that is about to resume it.
    * @param launch_pending Whether a launch or resume is waiting for its RTSP handshake.
    */
   void clear_placebo_app(bool launch_pending) {
-    if (!launch_pending && proc::proc.running() && proc::proc.is_placebo()) {
-      BOOST_LOG(info) << "Clearing placebo app after last client disconnect"sv;
+    if (!launch_pending && stream::session::count() == 0 && proc::proc.running() && proc::proc.is_placebo()) {
+      BOOST_LOG(info) << "Clearing idle placebo app"sv;
       proc::proc.terminate();
     }
   }
@@ -621,6 +621,9 @@ namespace rtsp_stream {
      * @param launch_session_id The ID of the session to clear.
      */
     void session_clear(uint32_t launch_session_id) {
+      // The control worker calls this while join() can hold _session_slots.
+      // Only take launch_mutex here to avoid blocking that worker behind join().
+      std::lock_guard launch_lock {launch_mutex()};
       // We currently only support a single pending RTSP session,
       // so the ID should always match the one for that session.
       auto launch_session = launch_event.view(0s);
@@ -630,6 +633,7 @@ namespace rtsp_stream {
         } else {
           raised_timer.cancel();
           launch_event.pop();
+          clear_placebo_app(false);
         }
       }
     }
@@ -749,6 +753,11 @@ namespace rtsp_stream {
   };
 
   rtsp_server_t server {};  ///< Singleton RTSP server used by GameStream launch sessions.
+
+  void clear_placebo_app() {
+    std::lock_guard launch_lock {launch_mutex()};
+    clear_placebo_app(static_cast<bool>(server.launch_event.view(0s)));
+  }
 
   /**
    * @brief Queue a launch session until the RTSP client connects.
@@ -944,7 +953,7 @@ namespace rtsp_stream {
     std::stringstream ss;
 
     // Tell the client about our supported features
-    ss << "a=x-ss-general.featureFlags:" << (uint32_t) platf::get_capabilities() << std::endl;
+    ss << "a=x-ss-general.featureFlags:" << (platf::get_capabilities() | platf::platform_caps::controller_model) << std::endl;
 
     // Always request new control stream encryption if the client supports it
     uint32_t encryption_flags_supported = SS_ENC_CONTROL_V2 | SS_ENC_AUDIO;

@@ -10,8 +10,6 @@ if(NOT DEFINED CMAKE_CUDA_STANDARD)
     set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 endif()
 
-include_directories("${CMAKE_SOURCE_DIR}")
-
 enable_testing()
 
 # Add GoogleTest directory to the project
@@ -97,6 +95,19 @@ endif()
 list(FILTER SUNSHINE_DEFINITIONS EXCLUDE REGEX "^SUNSHINE_ASSETS_DIR=")
 list(APPEND TEST_DEFINITIONS SUNSHINE_ASSETS_DIR="${SUNSHINE_TEST_RUNTIME_DIR}/test_assets")
 
+# The legacy codec round-trip tests decode Sunshine's output in a separate FFmpeg process, so the
+# FFmpeg libraries linked into Sunshine don't need those decoders.
+set(SUNSHINE_TEST_FFMPEG_EXECUTABLE ""
+        CACHE FILEPATH "FFmpeg executable used to decode the legacy codec round-trip streams")
+set(SUNSHINE_TEST_FFMPEG "${SUNSHINE_TEST_FFMPEG_EXECUTABLE}")
+if(NOT SUNSHINE_TEST_FFMPEG AND FFMPEG_TOOLS_EXECUTABLE)
+    set(SUNSHINE_TEST_FFMPEG "${FFMPEG_TOOLS_EXECUTABLE}")
+elseif(NOT SUNSHINE_TEST_FFMPEG AND EXISTS "${FFMPEG_PREPARED_BINARIES}/bin/ffmpeg${CMAKE_EXECUTABLE_SUFFIX}")
+    set(SUNSHINE_TEST_FFMPEG "${FFMPEG_PREPARED_BINARIES}/bin/ffmpeg${CMAKE_EXECUTABLE_SUFFIX}")
+endif()
+message(STATUS "FFmpeg executable for tests: ${SUNSHINE_TEST_FFMPEG}")
+list(APPEND TEST_DEFINITIONS SUNSHINE_TEST_FFMPEG_EXECUTABLE="${SUNSHINE_TEST_FFMPEG}")
+
 if(NOT WIN32)
     find_package(Udev 255)  # we need 255+ for udevadm verify
     message(STATUS "UDEV_FOUND: ${UDEV_FOUND}")
@@ -138,6 +149,15 @@ if(SUNSHINE_ENABLE_TRAY AND (WIN32 OR APPLE OR CMAKE_SYSTEM_NAME STREQUAL "Linux
                 "${SUNSHINE_TRAY_TEST_ICON_DESTINATION_DIR}/${icon}"
                 COPYONLY)
     endforeach()
+
+    if(APPLE)
+        foreach(icon IN ITEMS sunshine playing pausing locked)
+            configure_file(
+                    "${CMAKE_SOURCE_DIR}/src_assets/macos/tray/macos-tray-${icon}.svg"
+                    "${SUNSHINE_TRAY_TEST_ICON_DESTINATION_DIR}/macos-tray-${icon}.svg"
+                    COPYONLY)
+        endforeach()
+    endif()
 
     add_library(sunshine_tray_test_helpers STATIC
             "${tray_SOURCE_DIR}/tests/notification_utils.cpp"
@@ -182,24 +202,16 @@ list(REMOVE_ITEM SUNSHINE_SOURCES ${CMAKE_SOURCE_DIR}/src/main.cpp)
 add_executable(${PROJECT_NAME}
         ${TEST_SOURCES}
         ${SUNSHINE_SOURCES})
+target_include_directories(${PROJECT_NAME} BEFORE PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Copy integration-test fixtures to the build directory.
 # Preserve repository-relative paths for source and installed-test layouts.
 # Using configure_file ensures files are copied when they change between builds
 set(INTEGRATION_TEST_FILES
-    "cmake/compile_definitions/macos.cmake"
-    "cmake/dependencies/Boost_Sunshine.cmake"
-    "cmake/macros/common.cmake"
-    "cmake/prep/options.cmake"
-    "package-lock.cmake"
-    "packaging/linux/Arch/PKGBUILD"
-    "packaging/linux/flatpak/modules/boost.json"
     "packaging/linux/flatpak/scripts/additional-install.sh"
-    "scripts/linux_build.sh"
     "src/config.cpp"
     "src_assets/common/assets/web/Config.vue"
     "src_assets/common/assets/web/locale.js"
-    "docs/building.md"
     "docs/configuration.md"
     "docs/getting_started.md"
     "docs/troubleshooting.md"
@@ -213,18 +225,6 @@ set(INTEGRATION_TEST_FILES
     "src_assets/linux/misc/60-sunshine.rules"
     "tests/scripts/test_additional_install.sh"
 )
-
-if(EXISTS "${CMAKE_SOURCE_DIR}/packaging/linux/copr/Sunshine.spec")
-    list(APPEND INTEGRATION_TEST_FILES "packaging/linux/copr/Sunshine.spec")
-    list(APPEND TEST_DEFINITIONS SUNSHINE_COPR_SPEC_FIXTURE_AVAILABLE)
-endif()
-
-if(APPLE)
-    list(APPEND INTEGRATION_TEST_FILES
-        ".github/workflows/ci-macos.yml"
-        "scripts/macos_build.sh"
-    )
-endif()
 
 foreach(file ${INTEGRATION_TEST_FILES})
     configure_file(

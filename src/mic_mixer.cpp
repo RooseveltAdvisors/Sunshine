@@ -5,16 +5,15 @@
 #include "mic_mixer.h"
 
 #include <algorithm>
+#include <boost/container/flat_map.hpp>
 #include <cstdint>
 #include <iterator>
 #include <limits>
 #include <memory>
+#include <opus/opus.h>
 #include <unordered_map>
 #include <utility>
 #include <vector>
-
-#include <boost/container/flat_map.hpp>
-#include <opus/opus.h>
 
 namespace mic_mixer {
   namespace {
@@ -33,7 +32,7 @@ namespace mic_mixer {
 
     struct opus_decoder_deleter_t {
       void
-      operator()(OpusDecoder *decoder) const noexcept {
+        operator()(OpusDecoder *decoder) const noexcept {
         if (decoder) {
           opus_decoder_destroy(decoder);
         }
@@ -65,7 +64,7 @@ namespace mic_mixer {
     };
 
     std::int32_t
-    sequence_distance(std::uint16_t newer, std::uint16_t older) noexcept {
+      sequence_distance(std::uint16_t newer, std::uint16_t older) noexcept {
       const auto distance = static_cast<std::uint16_t>(newer - older);
       return distance < 0x8000u ?
                static_cast<std::int32_t>(distance) :
@@ -73,7 +72,7 @@ namespace mic_mixer {
     }
 
     std::int64_t
-    timestamp_distance(std::uint32_t newer, std::uint32_t older) noexcept {
+      timestamp_distance(std::uint32_t newer, std::uint32_t older) noexcept {
       const auto distance = static_cast<std::uint32_t>(newer - older);
       return distance < 0x80000000u ?
                static_cast<std::int64_t>(distance) :
@@ -81,17 +80,17 @@ namespace mic_mixer {
     }
 
     void
-    reset_decoder(source_t &source) {
+      reset_decoder(source_t &source) {
       (void) opus_decoder_ctl(source.decoder.get(), OPUS_RESET_STATE);
     }
 
     void
-    reset_timeline(
-      source_t &source,
-      std::uint16_t sequence_number,
-      std::optional<std::uint32_t> timestamp_ms,
-      std::int64_t playout_slot
-    ) {
+      reset_timeline(
+        source_t &source,
+        std::uint16_t sequence_number,
+        std::optional<std::uint32_t> timestamp_ms,
+        std::int64_t playout_slot
+      ) {
       reset_decoder(source);
       source.max_sequence = sequence_number;
       source.max_extended_sequence = 0;
@@ -107,12 +106,13 @@ namespace mic_mixer {
     }
 
     bool
-    queue_packet(
-      source_t &source,
-      std::int64_t playout_slot,
-      std::int64_t current_playout_slot,
-      const std::uint8_t *data,
-      std::size_t size) {
+      queue_packet(
+        source_t &source,
+        std::int64_t playout_slot,
+        std::int64_t current_playout_slot,
+        const std::uint8_t *data,
+        std::size_t size
+      ) {
       auto [packet_it, inserted] = source.packets.emplace(
         playout_slot,
         queued_packet_t {std::vector<std::uint8_t> {data, data + size}}
@@ -140,14 +140,15 @@ namespace mic_mixer {
     }
 
     bool
-    decode_frame(source_t &source, const queued_packet_t *packet) {
+      decode_frame(source_t &source, const queued_packet_t *packet) {
       const auto decoded_samples = opus_decode(
         source.decoder.get(),
         packet ? packet->payload.data() : nullptr,
         packet ? static_cast<opus_int32>(packet->payload.size()) : 0,
         source.decode_buffer.data(),
         static_cast<int>(frame_samples),
-        0);
+        0
+      );
       if (decoded_samples != static_cast<int>(frame_samples)) {
         return false;
       }
@@ -167,7 +168,7 @@ namespace mic_mixer {
   mixer_t::~mixer_t() = default;
 
   bool
-  is_valid_opus_packet(const std::uint8_t *data, std::size_t size) {
+    is_valid_opus_packet(const std::uint8_t *data, std::size_t size) {
     if (!data || size == 0 || size > static_cast<std::size_t>(std::numeric_limits<opus_int32>::max())) {
       return false;
     }
@@ -176,7 +177,7 @@ namespace mic_mixer {
   }
 
   bool
-  mixer_t::add_source(source_id_t source_id) {
+    mixer_t::add_source(source_id_t source_id) {
     if (impl_->sources.contains(source_id)) {
       return true;
     }
@@ -195,19 +196,19 @@ namespace mic_mixer {
   }
 
   void
-  mixer_t::clear() {
+    mixer_t::clear() {
     impl_->sources.clear();
     impl_->next_playout_slot = 0;
   }
 
   bool
-  mixer_t::push_packet(
-    source_id_t source_id,
-    const std::uint8_t *data,
-    std::size_t size,
-    std::uint16_t sequence_number,
-    std::optional<std::uint32_t> timestamp_ms
-  ) {
+    mixer_t::push_packet(
+      source_id_t source_id,
+      const std::uint8_t *data,
+      std::size_t size,
+      std::uint16_t sequence_number,
+      std::optional<std::uint32_t> timestamp_ms
+    ) {
     auto source_it = impl_->sources.find(source_id);
     if (source_it == impl_->sources.end() || !is_valid_opus_packet(data, size)) {
       return false;
@@ -279,8 +280,7 @@ namespace mic_mixer {
       source.max_extended_sequence = extended_sequence;
       source.max_timestamp_ms = timestamp_ms;
       source.expected_restart_sequence.reset();
-    }
-    else {
+    } else {
       // 能进入尚未播放 slot 的乱序包仍属于当前时间线，应取消此前由过期包
       // 建立的重启候选，避免后续旧包误触发 source restart。
       source.expected_restart_sequence.reset();
@@ -290,8 +290,7 @@ namespace mic_mixer {
       return false;
     }
 
-    if (source.overflow_window_start_slot >= 0 &&
-        impl_->next_playout_slot - source.overflow_window_start_slot > overflow_recovery_window_frames) {
+    if (source.overflow_window_start_slot >= 0 && impl_->next_playout_slot - source.overflow_window_start_slot > overflow_recovery_window_frames) {
       source.overflow_events = 0;
       source.overflow_window_start_slot = -1;
     }
@@ -299,10 +298,7 @@ namespace mic_mixer {
     const auto overflow_window_active =
       source.overflow_window_start_slot >= 0 &&
       impl_->next_playout_slot - source.overflow_window_start_slot <= overflow_recovery_window_frames;
-    if (source.overflow_events >= overflow_recovery_threshold &&
-        overflow_window_active &&
-        (source.last_reanchor_slot < 0 ||
-         impl_->next_playout_slot - source.last_reanchor_slot > overflow_reanchor_cooldown_frames)) {
+    if (source.overflow_events >= overflow_recovery_threshold && overflow_window_active && (source.last_reanchor_slot < 0 || impl_->next_playout_slot - source.last_reanchor_slot > overflow_reanchor_cooldown_frames)) {
       reset_timeline(
         source,
         sequence_number,
@@ -317,7 +313,7 @@ namespace mic_mixer {
   }
 
   std::optional<std::vector<std::int16_t>>
-  mixer_t::mix_next_frame() {
+    mixer_t::mix_next_frame() {
     const auto playout_slot = impl_->next_playout_slot++;
     std::fill(impl_->mix_sums.begin(), impl_->mix_sums.end(), 0);
     std::size_t source_count = 0;
@@ -332,11 +328,9 @@ namespace mic_mixer {
       auto packet_it = source.packets.find(playout_slot);
       if (packet_it != source.packets.end()) {
         packet = &packet_it->second;
-      }
-      else if (!source.playout_started) {
+      } else if (!source.playout_started) {
         continue;
-      }
-      else if (source.consecutive_plc_frames >= max_consecutive_plc_frames) {
+      } else if (source.consecutive_plc_frames >= max_consecutive_plc_frames) {
         // 长时间无数据的会话不应持续参与混音分母，否则会把其他活跃客户端的音量压低。
         reset_decoder(source);
         source.playout_started = false;
@@ -357,8 +351,7 @@ namespace mic_mixer {
         source.packets.erase(packet_it);
         source.playout_started = true;
         source.consecutive_plc_frames = 0;
-      }
-      else {
+      } else {
         ++source.consecutive_plc_frames;
       }
 
@@ -378,14 +371,15 @@ namespace mic_mixer {
       mixed[sample_index] = static_cast<std::int16_t>(std::clamp<std::int64_t>(
         averaged,
         std::numeric_limits<std::int16_t>::min(),
-        std::numeric_limits<std::int16_t>::max()));
+        std::numeric_limits<std::int16_t>::max()
+      ));
     }
 
     return mixed;
   }
 
   void
-  mixer_t::skip_playout_frames(std::size_t frame_count) {
+    mixer_t::skip_playout_frames(std::size_t frame_count) {
     if (frame_count == 0) {
       return;
     }

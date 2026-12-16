@@ -146,6 +146,7 @@ namespace config {
 
     std::string capture;  ///< Capture backend name selected by configuration.
     bool fp16_sdr_gamma_encoded;  ///< Treat FP16 captures of SDR displays as already sRGB gamma-encoded (Windows).
+    bool kms_vblank_capture;  ///< Pace KMS capture on the vblanks of the captured display (Linux).
     std::string encoder;  ///< Encoder backend name selected by configuration.
     std::string adapter_name;  ///< Display adapter name selected in configuration.
     std::string output_name;  ///< Display output name selected in configuration.
@@ -377,7 +378,7 @@ namespace config {
    * @brief Top-level Sunshine configuration and credential state.
    */
   struct sunshine_t {
-    std::string locale;  ///< Locale selected for Sunshine UI and log messages.
+    std::string locale;  ///< Locale selected for Sunshine's Web UI.
     int min_log_level;  ///< Minimum severity level written to the configured log sink.
     std::bitset<flag::FLAG_SIZE> flags;  ///< Runtime flags parsed from command-line options.
     std::string credentials_file;  ///< Path to the stored pairing credentials file.
@@ -411,7 +412,19 @@ namespace config {
     // List of allowed origins for CSRF protection (e.g., "https://example.com,https://app.example.com")
     // Comma-separated list of additional origins. Default includes localhost variants and web UI port.
     std::vector<std::string> csrf_allowed_origins;  ///< Additional origins allowed by CSRF validation.
+
+    std::string web_ui_base_path;  ///< Normalized external path prefix of the Web UI, such as "/sunshine"; empty serves it from the root.
   };
+
+  /**
+   * @brief Validate and normalize the configured external path prefix of the Web UI.
+   *
+   * See the web_ui_base_path section in docs/configuration.md for accepted values and routing constraints.
+   *
+   * @param value Configured value.
+   * @return The path without a trailing slash, an empty string for "" or "/", or std::nullopt when the value is rejected.
+   */
+  std::optional<std::string> normalize_web_ui_base_path(std::string_view value);
 
   extern video_t video;
   extern audio_t audio;
