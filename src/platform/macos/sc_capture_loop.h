@@ -167,7 +167,8 @@ namespace platf::sckit {
    * Frames are pushed as they arrive; a poll interval without a frame is reported as a timeout so
    * the pipeline can repeat the previous frame. A stream that fails to start, stops on its own,
    * or rejects a cursor update yields `capture_e::reinit`, which makes the capture thread rebuild the display; a start failure
-   * also records a failure in the backend policy, so that rebuild falls back to AVFoundation.
+   * also records a failure in the backend policy, so that rebuild retries HDR failures in SDR on
+   * ScreenCaptureKit and falls back to AVFoundation for other start failures.
    * @param source Stream to capture from; started here and stopped before returning unless the start failed.
    * @param policy Backend policy updated when the stream cannot be started.
    * @param push_captured_image_cb Pipeline callback receiving captured or repeated images.

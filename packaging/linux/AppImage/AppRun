@@ -59,7 +59,7 @@ function install() {
   mkdir -p ~/.config/systemd/user
   cp -r "$SUNSHINE_SHARE_HERE/systemd/user/" ~/.config/systemd/
   # patch service executable path
-  sed -i -e "s#$SUNSHINE_PATH#$(readlink -f $ARGV0)#g" ~/.config/systemd/user/app-dev.lizardbyte.app.Sunshine.service
+  sed -i -e "s#$SUNSHINE_PATH#$(readlink -f "$ARGV0")#g" ~/.config/systemd/user/app-dev.lizardbyte.app.Sunshine.service
 }
 
 function remove() {
@@ -75,17 +75,17 @@ function remove() {
 }
 
 # process arguments
-if [ "x$1" == "xhelp" ] || [ "x$1" == "x--help" ] || [ "x$1" == "x-h" ] ; then
+if [ "$1" == "help" ] || [ "$1" == "--help" ] || [ "$1" == "-h" ] ; then
     help
     exit $?
 fi
 
-if [ "x$1" == "xinstall" ] || [ "x$1" == "x--install" ] || [ "x$1" == "x-i" ] ; then
+if [ "$1" == "install" ] || [ "$1" == "--install" ] || [ "$1" == "-i" ] ; then
     install
     exit $?
 fi
 
-if [ "x$1" == "xremove" ] || [ "x$1" == "x--remove" ] || [ "x$1" == "x-r" ] ; then
+if [ "$1" == "remove" ] || [ "$1" == "--remove" ] || [ "$1" == "-r" ] ; then
     remove
     exit $?
 fi
@@ -95,4 +95,4 @@ fi
 mkdir -p ~/.config/sunshine
 
 # run sunshine
-"$SUNSHINE_BIN_HERE" $@
+"$SUNSHINE_BIN_HERE" "$@"
