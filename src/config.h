@@ -378,7 +378,7 @@ namespace config {
    * @brief Top-level Sunshine configuration and credential state.
    */
   struct sunshine_t {
-    std::string locale;  ///< Locale selected for Sunshine UI and log messages.
+    std::string locale;  ///< Locale selected for Sunshine's Web UI.
     int min_log_level;  ///< Minimum severity level written to the configured log sink.
     std::bitset<flag::FLAG_SIZE> flags;  ///< Runtime flags parsed from command-line options.
     std::string credentials_file;  ///< Path to the stored pairing credentials file.

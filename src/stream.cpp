@@ -430,7 +430,8 @@ namespace stream {
      * configures the peer's ENet retry timeout, which is separate from that deadline. ENet's defaults are floors:
      * the minimum is the larger of ENet's default minimum (5 s) and `ping_timeout`, so a short outage does not drop
      * the client, and the maximum is the larger of ENet's default maximum (30 s) and `ping_timeout`. A
-     * `ping_timeout` below the defaults therefore never ends an active session earlier than ENet would.
+     * `ping_timeout` below the defaults therefore does not shorten ENet's retry timeouts; the inbound inactivity
+     * deadline still uses the configured value.
      *
      * @param timeout Maximum time to wait for the operation.
      */

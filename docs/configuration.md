@@ -57,7 +57,7 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Description</td>
         <td colspan="2">
-            The locale used for Sunshine's user interface.
+            The locale used for Sunshine's Web UI. System tray text and log messages remain in English.
         </td>
     </tr>
     <tr>
@@ -1955,6 +1955,8 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
         <td>Description</td>
         <td colspan="2">
             How long to wait, in milliseconds, for data from Moonlight before shutting down the stream.
+            Also controls how long a pending launch waits for the client to connect. The control connection's
+            ENet retry timeouts are extended to at least this value without shortening ENet's defaults.
         </td>
     </tr>
     <tr>
