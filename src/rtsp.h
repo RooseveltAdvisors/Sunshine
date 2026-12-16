@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 // local includes
@@ -91,6 +92,7 @@ namespace rtsp_stream {
     uint32_t control_connect_data;  ///< Client-provided token used when connecting the control channel.
 
     bool host_audio;  ///< Whether host audio should be played locally.
+    bool enable_mic { false };  ///< Whether client microphone streaming is enabled.
     std::string unique_id;  ///< Moonlight client unique identifier for this launch request.
     int width;  ///< Frame or display width in pixels.
     int height;  ///< Frame or display height in pixels.
@@ -109,6 +111,12 @@ namespace rtsp_stream {
     uint32_t rtsp_iv_counter;  ///< Counter value mixed into encrypted RTSP IVs.
     std::string client_cert;  ///< PEM certificate for the paired Moonlight client.
   };
+
+  /**
+   * @brief Serialize app acceptance and launch publication with final app cleanup.
+   * @return Mutex held from the running-app check through launch publication.
+   */
+  std::recursive_mutex &launch_mutex();
 
   /**
    * @brief Queue a launch session until the RTSP client connects.
@@ -144,4 +152,16 @@ namespace rtsp_stream {
    * @brief Runs the RTSP server loop.
    */
   void start();
+
+#ifdef SUNSHINE_TESTS
+  /**
+   * @brief Test-only access to RTSP launch session timeouts.
+   */
+  namespace test_support {
+    /**
+     * @brief Expire the pending launch session, as its timeout does when the client never connects.
+     */
+    void expire_launch_session();
+  }  // namespace test_support
+#endif
 }  // namespace rtsp_stream

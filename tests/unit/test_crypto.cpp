@@ -7,6 +7,7 @@
 #include "../tests_common.h"
 
 // standard includes
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -15,6 +16,7 @@
 
 // local includes
 #include <src/crypto.h>
+#include <src/utility.h>
 
 TEST(CryptoTest, GeneratedCredentialsExposeSubjectAndVerifySignatures) {
   constexpr std::string_view common_name = "Sunshine Test Host";
@@ -87,6 +89,81 @@ TEST(CryptoTest, CertificateSignaturePreservesBinaryBytes) {
     signature_size
   };
   EXPECT_EQ(crypto::signature(binary_cert), expected_signature);
+}
+
+namespace {
+  /**
+   * @brief Decode a hexadecimal test vector in its written byte order.
+   *
+   * @param hex Hexadecimal digits.
+   * @return Decoded bytes.
+   */
+  crypto::aes_t vector_bytes(const std::string &hex) {
+    const auto decoded = util::from_hex_vec(hex, true);
+    return {decoded.begin(), decoded.end()};
+  }
+
+  /**
+   * @brief View bytes as the ciphertext argument of a cipher.
+   *
+   * @param bytes Bytes to view.
+   * @return View over the same bytes.
+   */
+  std::string_view as_view(const crypto::aes_t &bytes) {
+    return {reinterpret_cast<const char *>(bytes.data()), bytes.size()};
+  }
+
+  // NIST SP 800-38A, F.2.2 CBC-AES128.Decrypt.
+  const std::string nist_key = "2b7e151628aed2a6abf7158809cf4f3c";
+  const std::string nist_iv = "000102030405060708090a0b0c0d0e0f";
+  const std::string nist_ciphertext =
+    "7649abac8119b246cee98e9b12e9197d"
+    "5086cb9b507219ee95db113a917678b2"
+    "73bed6b8e3c1743b7116e69e22229516"
+    "3ff1caa1681fac09120eca307586e1a7";
+  const std::string nist_plaintext =
+    "6bc1bee22e409f96e93d7e117393172a"
+    "ae2d8a571e03ac9c9eb76fac45af8e51"
+    "30c81c46a35ce411e5fbc1191a0a52ef"
+    "f69f2445df4f9b17ad2b417be66c3710";
+}  // namespace
+
+/**
+ * @brief AES-128-CBC decryption reproduces the NIST vector and starts every call from that call's IV.
+ */
+TEST(CryptoTest, CbcDecryptMatchesNistVectorAndUsesEachCallsIv) {
+  crypto::cipher::cbc_t cbc {vector_bytes(nist_key), false};
+  const auto ciphertext = vector_bytes(nist_ciphertext);
+  const auto expected = vector_bytes(nist_plaintext);
+
+  auto iv = vector_bytes(nist_iv);
+  std::vector<std::uint8_t> plaintext;
+  ASSERT_EQ(cbc.decrypt(as_view(ciphertext), plaintext, &iv), 0);
+  EXPECT_EQ(plaintext, expected);
+
+  // CBC chains each block to the previous ciphertext block, so block 2 decrypts alone with block 1 as its IV.
+  crypto::aes_t block_one_as_iv {ciphertext.begin(), ciphertext.begin() + 16};
+  const crypto::aes_t block_two {ciphertext.begin() + 16, ciphertext.begin() + 32};
+  ASSERT_EQ(cbc.decrypt(as_view(block_two), plaintext, &block_one_as_iv), 0);
+  EXPECT_EQ(plaintext, crypto::aes_t(expected.begin() + 16, expected.begin() + 32));
+}
+
+/**
+ * @brief Padded AES-128-CBC decryption strips valid PKCS#7 padding and rejects invalid padding.
+ */
+TEST(CryptoTest, CbcDecryptStripsValidPaddingAndRejectsInvalidPadding) {
+  crypto::cipher::cbc_t cbc {vector_bytes(nist_key), true};
+
+  // The NIST block 1 plaintext followed by a full PKCS#7 block, encrypted by `openssl enc -aes-128-cbc`.
+  const auto padded_ciphertext = vector_bytes("7649abac8119b246cee98e9b12e9197d8964e0b149c10b7b682e6e39aaeb731c");
+  auto iv = vector_bytes(nist_iv);
+  std::vector<std::uint8_t> plaintext;
+  ASSERT_EQ(cbc.decrypt(as_view(padded_ciphertext), plaintext, &iv), 0);
+  EXPECT_EQ(plaintext, vector_bytes(nist_plaintext.substr(0, 32)));
+
+  // The final NIST plaintext block ends in 0x10 without fifteen more 0x10 bytes, so it is not PKCS#7 padding.
+  iv = vector_bytes(nist_iv);
+  EXPECT_EQ(cbc.decrypt(as_view(vector_bytes(nist_ciphertext)), plaintext, &iv), -1);
 }
 
 TEST(CryptoTest, CertificateChainRequiresExactPairedIdentity) {

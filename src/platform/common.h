@@ -923,6 +923,35 @@ namespace platf {
     virtual std::optional<sink_t> sink_info() = 0;
 
     /**
+     * @brief Write client microphone PCM samples into the host's virtual microphone.
+     * @param samples Pointer to mono 16-bit 48kHz PCM samples.
+     * @param frame_count Number of samples in the frame.
+     * @param failure Receives the reason when the device failed.
+     * @return 0 when the frame was queued or dropped, or -1 when the device failed and must be reopened.
+     */
+    virtual int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure) {
+      (void) samples;
+      (void) frame_count;
+      failure = "client microphone redirect is not supported on this platform";
+      return -1;
+    }
+
+    /**
+     * @brief Initialize the virtual microphone device on the host.
+     * @param failure Receives the reason when the device cannot be opened.
+     * @return 0 on success, or -1 on failure.
+     */
+    virtual int init_mic_redirect_device(std::string &failure) {
+      failure = "client microphone redirect is not supported on this platform";
+      return -1;
+    }
+
+    /**
+     * @brief Release the virtual microphone device on the host.
+     */
+    virtual void release_mic_redirect_device() {}
+
+    /**
      * @brief Destroy the audio control.
      */
     virtual ~audio_control_t() = default;

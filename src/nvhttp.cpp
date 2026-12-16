@@ -1413,6 +1413,9 @@ namespace nvhttp {
 
     auto appid = util::from_view(get_arg(args, "appid"));
 
+    // Reap stopped sessions first, because clearing the last one can end a placebo app.
+    const bool no_active_sessions {rtsp_stream::session_count() == 0};
+    std::lock_guard launch_lock {rtsp_stream::launch_mutex()};
     auto current_appid = proc::proc.running();
     if (current_appid > 0) {
       tree.put("root.resume", 0);
@@ -1425,7 +1428,7 @@ namespace nvhttp {
     host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     auto launch_session = make_launch_session(host_audio, args);
 
-    if (rtsp_stream::session_count() == 0) {
+    if (no_active_sessions) {
       // The display should be restored in case something fails as there are no other sessions.
       revert_display_configuration = true;
 
@@ -1510,6 +1513,9 @@ namespace nvhttp {
       response->close_connection_after_response = true;
     });
 
+    // Reap stopped sessions first, because clearing the last one can end a placebo app.
+    const bool no_active_sessions {rtsp_stream::session_count() == 0};
+    std::lock_guard launch_lock {rtsp_stream::launch_mutex()};
     auto current_appid = proc::proc.running();
     if (current_appid == 0) {
       tree.put("root.resume", 0);
@@ -1534,7 +1540,6 @@ namespace nvhttp {
     // Newer Moonlight clients send localAudioPlayMode on /resume too,
     // so we should use it if it's present in the args and there are
     // no active sessions we could be interfering with.
-    const bool no_active_sessions {rtsp_stream::session_count() == 0};
     if (no_active_sessions && args.find("localAudioPlayMode"s) != std::end(args)) {
       host_audio = util::from_view(get_arg(args, "localAudioPlayMode"));
     }

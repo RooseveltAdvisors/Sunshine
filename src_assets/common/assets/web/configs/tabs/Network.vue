@@ -99,7 +99,7 @@ const effectivePort = computed(() => Number(config.value?.port ?? defaultMoonlig
         <tr>
           <!-- Video, Control, Audio -->
           <td>{{ $t('config.port_udp') }}</td>
-          <td>{{+effectivePort + 9}} - {{+effectivePort + 11}}</td>
+          <td>{{+effectivePort + 9}} - {{+effectivePort + 12}}</td>
           <td></td>
         </tr>
         </tbody>

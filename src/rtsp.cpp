@@ -29,6 +29,7 @@ extern "C" {
 #include "logging.h"
 #include "network.h"
 #include "nvhttp.h"
+#include "process.h"
 #include "rtsp.h"
 #include "stream.h"
 #include "sync.h"
@@ -42,6 +43,11 @@ using asio::ip::udp;
 using namespace std::literals;
 
 namespace rtsp_stream {
+  std::recursive_mutex &launch_mutex() {
+    static std::recursive_mutex mutex;
+    return mutex;
+  }
+
   std::string describe_video_codecs(uint32_t codec_modes) {
     std::string result;
     if (codec_modes & SCM_MASK_HEVC) {
@@ -57,6 +63,19 @@ namespace rtsp_stream {
       result += "a=rtpmap:98 H263-1998/90000\r\n";
     }
     return result;
+  }
+
+  /**
+   * @brief End a placebo app, such as Desktop, after its last stream has ended.
+   * @details Desktop has neither a command nor detached commands, so it would stay running with no client.
+   *          A pending launch keeps it for the client that is about to resume it.
+   * @param launch_pending Whether a launch or resume is waiting for its RTSP handshake.
+   */
+  void clear_placebo_app(bool launch_pending) {
+    if (!launch_pending && proc::proc.running() && proc::proc.is_placebo()) {
+      BOOST_LOG(info) << "Clearing placebo app after last client disconnect"sv;
+      proc::proc.terminate();
+    }
   }
 
   /**
@@ -562,6 +581,7 @@ namespace rtsp_stream {
      * @param launch_session Streaming session information.
      */
     void session_raise(std::shared_ptr<launch_session_t> launch_session) {
+      std::lock_guard launch_lock {launch_mutex()};
       // If a launch event is still pending, don't overwrite it.
       if (launch_event.view(0s)) {
         return;
@@ -574,12 +594,26 @@ namespace rtsp_stream {
       raised_timer.expires_after(config::stream.ping_timeout);
       raised_timer.async_wait([this](const boost::system::error_code &ec) {
         if (!ec) {
-          auto discarded = launch_event.pop(0s);
-          if (discarded) {
-            BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
-          }
+          session_expire();
         }
       });
+    }
+
+    /**
+     * @brief Discard the pending launch session after its client failed to connect in time.
+     * @details When no session remains either, this also ends a placebo app that has no other client.
+     */
+    void session_expire() {
+      auto lg = _session_slots.lock();
+      std::lock_guard launch_lock {launch_mutex()};
+      auto discarded = launch_event.pop(0s);
+      if (discarded) {
+        BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
+
+        if (_session_slots->empty()) {
+          clear_placebo_app(static_cast<bool>(launch_event.view(0s)));
+        }
+      }
     }
 
     /**
@@ -613,6 +647,7 @@ namespace rtsp_stream {
 
     /**
      * @brief Clear launch sessions.
+     * @details When this clears the last stopped session, it also ends a placebo app that has no other client.
      * @param all If true, clear all sessions. Otherwise, only clear timed out and stopped sessions.
      * @examples
      * clear(false);
@@ -621,6 +656,7 @@ namespace rtsp_stream {
     void clear(bool all = true) {
       auto lg = _session_slots.lock();
 
+      bool cleared = false;
       for (auto i = _session_slots->begin(); i != _session_slots->end();) {
         auto &slot = *(*i);
         if (all || stream::session::state(slot) == stream::session::state_e::STOPPING) {
@@ -628,9 +664,15 @@ namespace rtsp_stream {
           stream::session::join(slot);
 
           i = _session_slots->erase(i);
+          cleared = true;
         } else {
           i++;
         }
+      }
+
+      if (!all && cleared && _session_slots->empty()) {
+        std::lock_guard launch_lock {launch_mutex()};
+        clear_placebo_app(static_cast<bool>(launch_event.view(0s)));
       }
     }
 
@@ -738,6 +780,14 @@ namespace rtsp_stream {
     server.clear_by_cert(cert);
     input::terminate_gamepads(cert);
   }
+
+#ifdef SUNSHINE_TESTS
+  namespace test_support {
+    void expire_launch_session() {
+      server.session_expire();
+    }
+  }  // namespace test_support
+#endif
 
   /**
    * @brief Send the serialized response over the active socket.
@@ -928,6 +978,14 @@ namespace rtsp_stream {
       ss << "a=fmtp:97 surround-params="sv << session.surround_params << std::endl;
     }
 
+    if (config::audio.stream_mic) {
+      ss << "m=audio " << net::map_port(stream::MIC_STREAM_PORT) << " RTP/AVP 96" << std::endl;
+      ss << "a=rtpmap:96 opus/48000/2" << std::endl;
+      ss << "a=fmtp:96 minptime=20;useinbandfec=1" << std::endl;
+      ss << "a=ptime:20" << std::endl;
+      ss << "a=maxptime:20" << std::endl;
+    }
+
     for (int x = 0; x < audio::MAX_STREAM_CONFIG; ++x) {
       auto &stream_config = audio::stream_configs[x];
       std::array<std::uint8_t, platf::speaker::MAX_SPEAKERS> mapping;
@@ -991,6 +1049,15 @@ namespace rtsp_stream {
       port = net::map_port(stream::VIDEO_STREAM_PORT);
     } else if (type == "control"sv) {
       port = net::map_port(stream::CONTROL_PORT);
+    } else if (type == "mic"sv) {
+      if (config::audio.stream_mic) {
+        session.enable_mic = true;
+        port = net::map_port(stream::MIC_STREAM_PORT);
+      } else {
+        session.enable_mic = false;
+        cmd_not_found(sock, session, std::move(req));
+        return;
+      }
     } else {
       cmd_not_found(sock, session, std::move(req));
 

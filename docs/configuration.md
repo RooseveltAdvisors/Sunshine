@@ -819,8 +819,8 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             <br>
             **macOS:**
             <br>
-            Sunshine can only access microphones on macOS due to system limitations.
-            To stream system audio use
+            Leave `audio_sink` blank to use native system audio capture on macOS 14.0 and newer.
+            To capture through a loopback device instead, configure its input device name, such as
             [Soundflower](https://github.com/mattingalls/Soundflower) or
             [BlackHole](https://github.com/ExistentialAudio/BlackHole).
             <br>
@@ -833,7 +833,7 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             @endcode
             If you have multiple audio devices with identical names, use the Device ID instead.
             }
-            @attention{If you want to mute the host speakers, use
+            @attention{On Windows, if you want to mute the host speakers, use
             [virtual_sink](#virtual_sink) instead.}
         </td>
     </tr>
@@ -867,16 +867,21 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Description</td>
         <td colspan="2">
-            The audio device that's virtual, like Steam Streaming Speakers. This allows Sunshine to stream audio,
-            while muting the speakers.
-            @tip{See [audio_sink](#audio_sink)!}
-            @tip{These are some options for virtual sound devices.
-            * Stream Streaming Speakers (Linux, macOS, Windows)
-              * Steam must be installed.
-              * Enable [install_steam_audio_drivers](#install_steam_audio_drivers)
-                or use Steam Remote Play at least once to install the drivers.
-            * [Virtual Audio Cable](https://vb-audio.com/Cable) (macOS, Windows)
-            }
+            On Windows, this can select a virtual device, such as Steam Streaming Speakers, so Sunshine can
+            capture desktop audio while muting the speakers. See [audio_sink](#audio_sink).
+            <br>
+            On macOS, the client microphone redirect requires this setting to explicitly name its output device, such as BlackHole 16ch.
+            Use a different device from `audio_sink`, or the client hears its own microphone.
+            Sunshine does not redirect the microphone into the `audio_sink` device.
+            <br>
+            On FreeBSD and Linux, the client microphone redirect sends client microphone audio to this exact PulseAudio sink.
+            Set `audio_sink` to a separate desktop sink. Do not use the same sink for capture and redirect.
+            Create a dedicated null sink and select its monitor as input in the receiving app.
+            <br>
+            For example, create a dedicated sink with
+            `pactl load-module module-null-sink sink_name=sunshine_mic rate=48000 channels=1 channel_map=mono`.
+            Set `virtual_sink = sunshine_mic` in Sunshine and select `sunshine_mic.monitor` in the receiving app.
+            An unset, missing, or incompatible mic sink does not fall back to system speakers.
         </td>
     </tr>
     <tr>
@@ -886,7 +891,12 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
+            # Windows
             virtual_sink = Steam Streaming Speakers
+            # macOS
+            virtual_sink = BlackHole 16ch
+            # FreeBSD and Linux (also configure a separate audio_sink)
+            virtual_sink = sunshine_mic
             @endcode</td>
     </tr>
 </table>
@@ -910,6 +920,34 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
         <td>Example</td>
         <td colspan="2">@code{}
             stream_audio = disabled
+            @endcode</td>
+    </tr>
+</table>
+
+### stream_mic
+
+<table>
+    <tr>
+        <td>Description</td>
+        <td colspan="2">
+            Whether to accept microphone audio from clients that send it. Sunshine plays it into
+            [virtual_sink](#virtual_sink), so host applications can record it.
+            Configure virtual_sink explicitly. FreeBSD and Linux also require a separate audio_sink.
+            Microphone packets use UDP base port + 12 (48001 by default). Allow this port through the firewall
+            and publish it when using Docker bridge networking. UPnP maps it while stream_mic is enabled.
+            @note{This option is only supported on FreeBSD, Linux, and macOS.}
+        </td>
+    </tr>
+    <tr>
+        <td>Default</td>
+        <td colspan="2">@code{}
+            enabled
+            @endcode</td>
+    </tr>
+    <tr>
+        <td>Example</td>
+        <td colspan="2">@code{}
+            stream_mic = disabled
             @endcode</td>
     </tr>
 </table>

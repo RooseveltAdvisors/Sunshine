@@ -355,4 +355,30 @@ namespace audio {
     stream.coupledStreams = params.coupledStreams;
     stream.mapping = params.mapping.data();
   }
+
+  int init_mic_device(std::string &failure) {
+    auto ref = get_audio_ctx_ref();
+    if (!ref || !ref->control) {
+      failure = "host audio control is unavailable";
+      return -1;
+    }
+    return ref->control->init_mic_redirect_device(failure);
+  }
+
+  void release_mic_device() {
+    auto ref = get_audio_ctx_ref();
+    if (!ref || !ref->control) {
+      return;
+    }
+    ref->control->release_mic_redirect_device();
+  }
+
+  int write_mic_pcm(const std::int16_t *samples, std::size_t frame_count, std::string &failure) {
+    auto ref = get_audio_ctx_ref();
+    if (!ref || !ref->control) {
+      failure = "host audio control is unavailable";
+      return -1;
+    }
+    return ref->control->write_mic_pcm(samples, frame_count, failure);
+  }
 }  // namespace audio

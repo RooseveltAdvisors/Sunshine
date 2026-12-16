@@ -12,8 +12,12 @@
 
 // standard includes
 #include <array>
+#include <chrono>
 #include <format>
+#include <future>
+#include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -26,7 +30,10 @@ extern "C" {
 // local includes
 #include <src/audio.h>
 #include <src/config.h>
+#include <src/network.h>
+#include <src/process.h>
 #include <src/rtsp.h>
+#include <src/stream.h>
 #include <src/video.h>
 
 /**
@@ -108,6 +115,23 @@ namespace rtsp_stream {
    * @param req Request to handle.
    */
   void cmd_play(rtsp_server_t *, boost::asio::ip::tcp::socket &sock, launch_session_t &session, msg_t &&req);
+
+  /**
+   * @brief Respond to SETUP with the port of the requested stream.
+   *
+   * @param server RTSP server, unused by SETUP.
+   * @param sock Connected client socket.
+   * @param session Launch session.
+   * @param req Parsed SETUP request.
+   */
+  void cmd_setup(rtsp_server_t *server, boost::asio::ip::tcp::socket &sock, launch_session_t &session, msg_t &&req);
+
+  /**
+   * @brief End a placebo app after its last stream has ended.
+   *
+   * @param launch_pending Whether a launch or resume is waiting for its RTSP handshake.
+   */
+  void clear_placebo_app(bool launch_pending);
 }  // namespace rtsp_stream
 
 /**
@@ -282,4 +306,222 @@ TEST(RtspAnnounceTest, ValidatesH263PlusDimensionsAfterApplyingResolutionCap) {
     ASSERT_EQ(read_error, boost::asio::error::eof);
     EXPECT_TRUE(response.starts_with(std::format("RTSP/1.0 {} ", test_case.status))) << response;
   }
+}
+
+/**
+ * @brief The host offers the microphone stream in DESCRIBE and SETUP only while stream_mic is enabled.
+ */
+TEST(RtspMicrophoneTest, OffersTheMicrophoneStreamOnlyWhileStreamMicIsEnabled) {
+  using boost::asio::ip::tcp;
+
+  auto restore = util::fail_guard([old_stream_mic = config::audio.stream_mic] {
+    config::audio.stream_mic = old_stream_mic;
+  });
+
+  const auto exchange = [](auto handler, std::string message, rtsp_stream::launch_session_t &session) {
+    std::string response;
+    rtsp_stream::msg_t request {new RTSP_MESSAGE {}};
+    if (parseRtspMessage(request.get(), message.data(), message.size()) != RTSP_ERROR_SUCCESS) {
+      ADD_FAILURE() << "Couldn't parse " << message;
+      return response;
+    }
+
+    boost::asio::io_context io;
+    tcp::acceptor acceptor {io, {boost::asio::ip::address_v4::loopback(), 0}};
+    tcp::socket client {io};
+    client.connect(acceptor.local_endpoint());
+    auto server_socket = acceptor.accept();
+    handler(nullptr, server_socket, session, std::move(request));
+    server_socket.shutdown(tcp::socket::shutdown_send);
+
+    boost::system::error_code read_error;
+    boost::asio::read(client, boost::asio::dynamic_buffer(response), read_error);
+    EXPECT_EQ(read_error, boost::asio::error::eof);
+    return response;
+  };
+
+  const auto mic_port = net::map_port(stream::MIC_STREAM_PORT);
+  for (const bool stream_mic : {true, false}) {
+    SCOPED_TRACE(stream_mic ? "stream_mic enabled" : "stream_mic disabled");
+    config::audio.stream_mic = stream_mic;
+    rtsp_stream::launch_session_t session {};
+    session.enable_mic = !stream_mic;
+
+    const auto description = exchange(&rtsp_stream::cmd_describe, "DESCRIBE rtsp://localhost RTSP/1.0\r\nCSeq: 6\r\n\r\n", session);
+    EXPECT_TRUE(description.starts_with("RTSP/1.0 200 OK\r\n")) << description;
+    EXPECT_EQ(description.find(std::format("m=audio {} RTP/AVP 96", mic_port)) != std::string::npos, stream_mic) << description;
+
+    const auto setup = exchange(&rtsp_stream::cmd_setup, "SETUP streamid=mic/0/0 RTSP/1.0\r\nCSeq: 7\r\n\r\n", session);
+    if (stream_mic) {
+      EXPECT_TRUE(setup.starts_with("RTSP/1.0 200 OK\r\n")) << setup;
+      EXPECT_NE(setup.find(std::format("Transport: server_port={}\r\n", mic_port)), std::string::npos) << setup;
+    } else {
+      EXPECT_TRUE(setup.starts_with("RTSP/1.0 404 ")) << setup;
+    }
+    EXPECT_EQ(session.enable_mic, stream_mic);
+  }
+}
+
+/**
+ * @brief Run one app through a temporary global app manager.
+ */
+class RtspPlaceboTest: public BaseTest {
+protected:
+  /**
+   * @brief Set the active app manager aside.
+   */
+  void SetUp() override {
+    BaseTest::SetUp();
+    saved_proc = std::move(proc::proc);
+  }
+
+  /**
+   * @brief End the test app and restore the app manager that was active before the test.
+   */
+  void TearDown() override {
+    proc::proc.terminate();
+    proc::proc = std::move(saved_proc);
+    BaseTest::TearDown();
+  }
+
+  /**
+   * @brief Launch an app through a global app manager that knows only that app.
+   *
+   * @param app App to launch.
+   * @return Launch status from the app manager.
+   */
+  static int launch(proc::ctx_t app) {
+    const auto app_id = std::stoi(app.id);
+    boost::process::v1::environment env = boost::this_process::environment();
+    std::vector<proc::ctx_t> apps;
+    apps.push_back(std::move(app));
+    proc::proc = proc::proc_t {std::move(env), std::move(apps)};
+    return proc::proc.execute(app_id, std::make_shared<rtsp_stream::launch_session_t>());
+  }
+
+private:
+  proc::proc_t saved_proc;  ///< App manager that was active before the test.
+};
+
+/**
+ * @brief The last disconnect ends a placebo app, such as Desktop, unless a launch is about to resume it.
+ */
+TEST_F(RtspPlaceboTest, LastDisconnectEndsPlaceboAppUnlessALaunchIsPending) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+  ASSERT_EQ(proc::proc.running(), 42);
+
+  rtsp_stream::clear_placebo_app(true);
+  EXPECT_EQ(proc::proc.running(), 42);
+
+  rtsp_stream::clear_placebo_app(false);
+  EXPECT_EQ(proc::proc.running(), 0);
+}
+
+/**
+ * @brief A placebo app ends when the launch that kept it running expires before any client connects.
+ */
+TEST_F(RtspPlaceboTest, ExpiredLaunchEndsPlaceboAppWithoutSessions) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+  EXPECT_EQ(rtsp_stream::session_count(), 0);
+  EXPECT_EQ(proc::proc.running(), 42);
+
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 0);
+}
+
+#ifndef _WIN32
+/**
+ * @brief The last disconnect leaves an app whose process still runs, so its client can resume it.
+ */
+TEST_F(RtspPlaceboTest, LastDisconnectKeepsAnAppWhoseProcessRuns) {
+  proc::ctx_t game {};
+  game.name = "Game";
+  game.id = "43";
+  game.cmd = "sleep 30";
+  ASSERT_EQ(launch(std::move(game)), 0);
+  ASSERT_EQ(proc::proc.running(), 43);
+
+  rtsp_stream::clear_placebo_app(false);
+  EXPECT_EQ(proc::proc.running(), 43);
+}
+#endif
+
+/**
+ * @brief Cleanup must wait until an accepted resume has published its pending launch.
+ */
+TEST_F(RtspPlaceboTest, LaunchAcceptanceBlocksExpiryCleanup) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+
+  std::unique_lock acceptance {rtsp_stream::launch_mutex()};
+  std::promise<void> started;
+  auto ready = started.get_future();
+  auto expiry = std::async(std::launch::async, [&started] {
+    started.set_value();
+    rtsp_stream::test_support::expire_launch_session();
+  });
+  ready.wait();
+  EXPECT_EQ(expiry.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+  EXPECT_EQ(proc::proc.running(), 42);
+  acceptance.unlock();
+  expiry.get();
+  EXPECT_EQ(proc::proc.running(), 0);
+}
+
+/**
+ * @brief Commandless detached applications remain resumable after disconnect and launch expiry.
+ */
+TEST_F(RtspPlaceboTest, KeepsCommandlessAppsWithDetachedCommands) {
+  proc::ctx_t app {};
+  app.name = "Detached app";
+  app.id = "44";
+#ifdef _WIN32
+  app.detached = {"cmd /c exit 0"};
+#else
+  app.detached = {"true"};
+#endif
+  ASSERT_EQ(launch(std::move(app)), 0);
+  EXPECT_FALSE(proc::proc.is_placebo());
+  rtsp_stream::clear_placebo_app(false);
+  EXPECT_EQ(proc::proc.running(), 44);
+
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 44);
+}
+
+/**
+ * @brief Auto-detached commands remain resumable after disconnect and launch expiry.
+ */
+TEST_F(RtspPlaceboTest, KeepsCommandsThatAutoDetachAfterExiting) {
+  proc::ctx_t app {};
+  app.name = "Auto-detached app";
+  app.id = "45";
+  app.auto_detach = true;
+#ifdef _WIN32
+  app.cmd = "cmd /c exit 0";
+#else
+  app.cmd = "true";
+#endif
+  ASSERT_EQ(launch(std::move(app)), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  ASSERT_EQ(proc::proc.running(), 45);
+  EXPECT_FALSE(proc::proc.is_placebo());
+  rtsp_stream::clear_placebo_app(false);
+  EXPECT_EQ(proc::proc.running(), 45);
+
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 45);
 }

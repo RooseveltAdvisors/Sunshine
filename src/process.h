@@ -117,6 +117,14 @@ namespace proc {
      */
     int running();
 
+    /**
+     * @brief Check whether the active app is a commandless Desktop session.
+     * @return True when the app has neither a command nor detached commands.
+     */
+    bool is_placebo() const {
+      return placebo && _app.cmd.empty() && _app.detached.empty();
+    }
+
     ~proc_t();
 
     /**
