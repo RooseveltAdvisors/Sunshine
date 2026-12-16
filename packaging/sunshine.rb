@@ -16,7 +16,6 @@ class Sunshine < Formula
   TEST_BINARY = "test_sunshine".freeze
   TEST_FFMPEG_FILE = "ffmpeg".freeze
   TEST_RESULTS_XML = "tests/test_results.xml".freeze
-  IS_UPSTREAM_REPO = ENV.fetch("GITHUB_REPOSITORY", "") == "SunshineStream/Sunshine"
 
   desc "@PROJECT_DESCRIPTION@"
   homepage "@PROJECT_HOMEPAGE_URL@"
@@ -48,7 +47,7 @@ class Sunshine < Formula
   option "without-static-boost", "Disable static link of Boost libraries" # default option
 
   # Keep coverage instrumentation in the test binary after test-bot rebuilds the formula from its bottle.
-  skip_clean "bin/#{TEST_BINARY}" if IS_UPSTREAM_REPO
+  skip_clean "bin/#{TEST_BINARY}"
 
   depends_on "cmake" => :build
   depends_on "doxygen" => :build if build.with? "docs"
@@ -175,6 +174,12 @@ class Sunshine < Formula
     ohai "CUDA enabled with nvcc at: #{nvcc_path}"
   end
 
+  ## @brief Check the repository at runtime before enabling CI-only test artifacts.
+  ## @return Whether the current repository is upstream Sunshine or the RA fork.
+  def ci_repo?
+    %w[SunshineStream/Sunshine RooseveltAdvisors/Sunshine].include?(ENV.fetch("GITHUB_REPOSITORY", ""))
+  end
+
   def release_homebrew_testpath
     testpath_value = ENV.fetch("HOMEBREW_TEST_ARTIFACTS_DIR", "")
     return Pathname.new(testpath_value) unless testpath_value.empty?
@@ -289,7 +294,7 @@ class Sunshine < Formula
 
   def collect_test_artifacts
     artifact_dir = release_homebrew_testpath
-    return unless IS_UPSTREAM_REPO
+    return unless ci_repo?
     return unless artifact_dir
 
     coverage_buildpath = OS.mac? ? buildpath.realpath : HOMEBREW_TEMP/"coverage"
@@ -306,7 +311,7 @@ class Sunshine < Formula
   ## @brief Configure the bundled tests and platform coverage tooling.
   ## @param args CMake arguments to extend.
   def add_test_args(args)
-    unless IS_UPSTREAM_REPO
+    unless ci_repo?
       args << "-DBUILD_TESTS=OFF"
       ohai "Building tests: disabled"
       return
@@ -327,9 +332,9 @@ class Sunshine < Formula
     ohai "Building tests: enabled"
   end
 
-  ## @brief Install the test binary and fixtures used by the upstream Homebrew jobs.
+  ## @brief Install the test binary and fixtures used by the Homebrew CI jobs.
   def install_test_fixtures
-    return unless IS_UPSTREAM_REPO
+    return unless ci_repo?
 
     bin.install "build/tests/#{TEST_BINARY}"
 
@@ -479,7 +484,7 @@ class Sunshine < Formula
       assert_path_exists lib/"modules-load.d/60-sunshine.conf"
     end
 
-    if IS_UPSTREAM_REPO
+    if ci_repo?
       artifact_dir = release_homebrew_testpath
       if artifact_dir
         coverage_buildpath = artifact_dir/COVERAGE_BUILDPATH_FILE
