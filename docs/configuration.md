@@ -1830,9 +1830,10 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             is at `/welcome/welcome`. A prefix such as `/pin/` also moves the system tray's `/pin` link under the
             prefix, where it opens the home page.
             <br><br>
-            The value must be an absolute path. Each segment may contain only ASCII letters, digits, `-`, `.`,
-            `_` and `~`; `.` and `..` segments are not allowed, and the first segment cannot be `api`, `assets`
-            or `images`. The value cannot be exactly `/logout` (or `/logout/`), because the Web UI's Logout action
+            The value must be an absolute path of at most 256 characters, including an optional trailing slash.
+            An empty value or `/` serves the Web UI from the root. Each segment may contain only ASCII letters,
+            digits, `-`, `.`, `_` and `~`; empty, `.` and `..` segments are not allowed, and the first segment cannot
+            be `api`, `assets` or `images`. The value cannot be exactly `/logout` (or `/logout/`), because the Web UI's Logout action
             navigates to that path; a longer prefix such as `/logout/proxy` is allowed. An invalid value is
             ignored with a warning in the log and the Web UI is served from the root.
             <br><br>

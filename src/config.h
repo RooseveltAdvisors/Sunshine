@@ -419,9 +419,7 @@ namespace config {
   /**
    * @brief Validate and normalize the configured external path prefix of the Web UI.
    *
-   * The value must be an absolute path whose segments contain only ASCII letters, digits, '-', '.', '_' and '~'.
-   * A single trailing slash is accepted. Empty segments, "." and "..", and a first segment that is one of the
-   * server-owned prefixes "api", "assets" or "images" are rejected.
+   * See the web_ui_base_path section in docs/configuration.md for accepted values and routing constraints.
    *
    * @param value Configured value.
    * @return The path without a trailing slash, an empty string for "" or "/", or std::nullopt when the value is rejected.
