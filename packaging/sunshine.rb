@@ -46,9 +46,6 @@ class Sunshine < Formula
   option "with-static-boost", "Enable static link of Boost libraries"
   option "without-static-boost", "Disable static link of Boost libraries" # default option
 
-  # Keep coverage instrumentation in the test binary after test-bot rebuilds the formula from its bottle.
-  skip_clean "bin/#{TEST_BINARY}"
-
   depends_on "cmake" => :build
   depends_on "doxygen" => :build if build.with? "docs"
   depends_on "graphviz" => :build if build.with? "docs"
@@ -117,6 +114,9 @@ class Sunshine < Formula
   end
 
   conflicts_with "sunshine-beta", because: "sunshine and sunshine-beta cannot be installed at the same time"
+
+  # Keep coverage instrumentation in the test binary after test-bot rebuilds the formula from its bottle.
+  skip_clean "bin/#{TEST_BINARY}"
 
   fails_with :clang do
     build 1400
