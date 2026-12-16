@@ -732,6 +732,8 @@ All shortcuts start with `Ctrl+Alt+Shift`, just like Moonlight.
   the name "Desktop" and "desktop.png" as the image path.
   Apps with neither a command nor detached commands end when the last client disconnects, running their preparation
   undo commands. A pending launch or resume keeps the app active until the client connects or the request times out.
+  If a launch is cleared or times out before any stream starts, Desktop also ends, restores the display configuration,
+  and releases virtual gamepads. Applications with a command or detached commands remain available for resume.
 * If inputs (mouse, keyboard, gamepads...) aren't working after connecting:
 
   * On FreeBSD/Linux, add the user running sunshine to the `input` group.

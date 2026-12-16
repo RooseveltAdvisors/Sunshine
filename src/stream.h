@@ -44,6 +44,12 @@ namespace stream {
 
   namespace session {
     /**
+     * @brief Get the number of streams whose workers have not finished.
+     * @return Number of started streams that have not been joined.
+     */
+    unsigned int count();
+
+    /**
      * @brief Enumerates supported state options.
      */
     enum class state_e : int {

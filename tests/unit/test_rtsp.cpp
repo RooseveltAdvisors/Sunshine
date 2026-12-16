@@ -134,6 +134,18 @@ namespace rtsp_stream {
   void clear_placebo_app(bool launch_pending);
 }  // namespace rtsp_stream
 
+namespace stream::session {
+  /**
+   * @brief Register a stream through the same lifecycle transition used before control publication.
+   */
+  void started();
+
+  /**
+   * @brief Run the lifecycle transition used after the workers have joined.
+   */
+  void finished();
+}  // namespace stream::session
+
 /**
  * @brief All three handlers respond with the request's sequence even without a server instance.
  */
@@ -383,6 +395,10 @@ protected:
    * @brief End the test app and restore the app manager that was active before the test.
    */
   void TearDown() override {
+    while (stream::session::count() > 0) {
+      stream::session::finished();
+    }
+    rtsp_stream::test_support::expire_launch_session();
     proc::proc.terminate();
     proc::proc = std::move(saved_proc);
     BaseTest::TearDown();
@@ -441,6 +457,138 @@ TEST_F(RtspPlaceboTest, ExpiredLaunchEndsPlaceboAppWithoutSessions) {
   EXPECT_EQ(proc::proc.running(), 0);
 }
 
+/**
+ * @brief Joining the last stream ends Desktop immediately without waiting for RTSP housekeeping.
+ */
+TEST_F(RtspPlaceboTest, LastJoinedStreamEndsDesktop) {
+  const auto original_revert = config::video.dd.config_revert_on_disconnect;
+  const auto restore_config = util::fail_guard([original_revert]() {
+    config::video.dd.config_revert_on_disconnect = original_revert;
+  });
+  config::video.dd.config_revert_on_disconnect = false;
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+
+  stream::session::started();
+  stream::session::started();
+  EXPECT_EQ(stream::session::count(), 2);
+  stream::session::finished();
+  EXPECT_EQ(proc::proc.running(), 42);
+  EXPECT_EQ(stream::session::count(), 1);
+  stream::session::finished();
+  EXPECT_EQ(proc::proc.running(), 0);
+  EXPECT_EQ(stream::session::count(), 0);
+}
+
+/**
+ * @brief A stream without an application can finish and restore its configured display state.
+ */
+TEST_F(RtspPlaceboTest, LastJoinedStreamWithoutAnAppLeavesHostFree) {
+  proc::proc = proc::proc_t {};
+  const auto original_revert = config::video.dd.config_revert_on_disconnect;
+  const auto restore_config = util::fail_guard([original_revert]() {
+    config::video.dd.config_revert_on_disconnect = original_revert;
+  });
+  config::video.dd.config_revert_on_disconnect = true;
+
+  stream::session::started();
+  stream::session::finished();
+  EXPECT_EQ(proc::proc.running(), 0);
+  EXPECT_EQ(stream::session::count(), 0);
+}
+
+/**
+ * @brief A resume accepted before disconnect keeps Desktop until its abandoned handshake expires.
+ */
+TEST_F(RtspPlaceboTest, LastJoinedStreamPreservesPendingResumeUntilTimeout) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+
+  stream::session::started();
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+  stream::session::finished();
+  EXPECT_EQ(proc::proc.running(), 42);
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 0);
+}
+
+/**
+ * @brief Last-stream cleanup waits for an accepted resume to publish its launch event.
+ */
+TEST_F(RtspPlaceboTest, LaunchAcceptanceBlocksLastJoinedStreamCleanup) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+  stream::session::started();
+
+  std::unique_lock acceptance {rtsp_stream::launch_mutex()};
+  std::promise<void> started;
+  auto ready = started.get_future();
+  auto disconnect = std::async(std::launch::async, [&started] {
+    started.set_value();
+    stream::session::finished();
+  });
+  ready.wait();
+  EXPECT_EQ(disconnect.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+  acceptance.unlock();
+  disconnect.get();
+
+  EXPECT_EQ(stream::session::count(), 0);
+  EXPECT_EQ(proc::proc.running(), 42);
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 0);
+}
+
+/**
+ * @brief Clearing an unconnected launch releases Desktop, while a mismatched clear leaves it pending.
+ */
+TEST_F(RtspPlaceboTest, ClearedLaunchEndsDesktopOnlyForMatchingId) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+
+  auto pending = std::make_shared<rtsp_stream::launch_session_t>();
+  pending->id = 7;
+  rtsp_stream::launch_session_raise(pending);
+  rtsp_stream::launch_session_clear(8);
+  rtsp_stream::clear_placebo_app();
+  EXPECT_EQ(proc::proc.running(), 42);
+  rtsp_stream::launch_session_clear(7);
+  EXPECT_EQ(proc::proc.running(), 0);
+  rtsp_stream::launch_session_clear(7);
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 0);
+}
+
+/**
+ * @brief Completing or expiring a handshake preserves Desktop while a stream is registered.
+ */
+TEST_F(RtspPlaceboTest, LaunchClearAndTimeoutKeepAnActiveDesktopStream) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+
+  stream::session::started();
+  auto pending = std::make_shared<rtsp_stream::launch_session_t>();
+  pending->id = 7;
+  rtsp_stream::launch_session_raise(pending);
+  rtsp_stream::launch_session_clear(7);
+  EXPECT_EQ(proc::proc.running(), 42);
+  rtsp_stream::launch_session_raise(pending);
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 42);
+  stream::session::finished();
+  EXPECT_EQ(proc::proc.running(), 0);
+}
+
 #ifndef _WIN32
 /**
  * @brief The last disconnect leaves an app whose process still runs, so its client can resume it.
@@ -454,6 +602,18 @@ TEST_F(RtspPlaceboTest, LastDisconnectKeepsAnAppWhoseProcessRuns) {
   ASSERT_EQ(proc::proc.running(), 43);
 
   rtsp_stream::clear_placebo_app(false);
+  EXPECT_EQ(proc::proc.running(), 43);
+
+  stream::session::started();
+  stream::session::finished();
+  EXPECT_EQ(proc::proc.running(), 43);
+  auto pending = std::make_shared<rtsp_stream::launch_session_t>();
+  pending->id = 7;
+  rtsp_stream::launch_session_raise(pending);
+  rtsp_stream::launch_session_clear(7);
+  EXPECT_EQ(proc::proc.running(), 43);
+  rtsp_stream::launch_session_raise(pending);
+  rtsp_stream::test_support::expire_launch_session();
   EXPECT_EQ(proc::proc.running(), 43);
 }
 #endif
@@ -499,6 +659,9 @@ TEST_F(RtspPlaceboTest, KeepsCommandlessAppsWithDetachedCommands) {
   EXPECT_FALSE(proc::proc.is_placebo());
   rtsp_stream::clear_placebo_app(false);
   EXPECT_EQ(proc::proc.running(), 44);
+  stream::session::started();
+  stream::session::finished();
+  EXPECT_EQ(proc::proc.running(), 44);
 
   rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
   rtsp_stream::test_support::expire_launch_session();
@@ -523,6 +686,9 @@ TEST_F(RtspPlaceboTest, KeepsCommandsThatAutoDetachAfterExiting) {
   ASSERT_EQ(proc::proc.running(), 45);
   EXPECT_FALSE(proc::proc.is_placebo());
   rtsp_stream::clear_placebo_app(false);
+  EXPECT_EQ(proc::proc.running(), 45);
+  stream::session::started();
+  stream::session::finished();
   EXPECT_EQ(proc::proc.running(), 45);
 
   rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());

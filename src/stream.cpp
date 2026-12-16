@@ -2648,6 +2648,52 @@ namespace stream {
   namespace session {
     std::atomic_uint running_sessions;  ///< Running sessions.
 
+    unsigned int count() {
+      return running_sessions.load();
+    }
+
+    /**
+     * @brief Register a stream before publishing it to the control worker.
+     */
+    void started() {
+      std::lock_guard launch_lock {rtsp_stream::launch_mutex()};
+      if (++running_sessions == 1) {
+        platf::streaming_will_start();
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+        system_tray::update_tray_playing(proc::proc.get_last_run_app_name());
+#endif
+      }
+    }
+
+    /**
+     * @brief Release a joined stream and restore idle app, display, and input state after the last one.
+     * @details Real applications and Desktop with a pending resume remain available to their clients.
+     */
+    void finished() {
+      std::lock_guard launch_lock {rtsp_stream::launch_mutex()};
+      if (--running_sessions == 0) {
+        rtsp_stream::clear_placebo_app();
+        bool revert_display_config {config::video.dd.config_revert_on_disconnect};
+        if (proc::proc.running()) {
+#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
+          if (!proc::proc.is_placebo()) {
+            system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
+          }
+#endif
+        } else {
+          // We have no app running and also no clients anymore.
+          revert_display_config = true;
+          input::terminate_gamepads();
+        }
+
+        if (revert_display_config) {
+          display_device::revert_configuration();
+        }
+
+        platf::streaming_will_stop();
+      }
+    }
+
     /**
      * @brief Platform handle returned from stream setup.
      */
@@ -2704,27 +2750,7 @@ namespace stream {
       BOOST_LOG(debug) << "Resetting Input..."sv;
       input::reset(session.input);
 
-      // If this is the last session, invoke the platform callbacks
-      if (--running_sessions == 0) {
-        bool revert_display_config {config::video.dd.config_revert_on_disconnect};
-        if (proc::proc.running()) {
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-          if (!proc::proc.is_placebo()) {
-            system_tray::update_tray_pausing(proc::proc.get_last_run_app_name());
-          }
-#endif
-        } else {
-          // We have no app running and also no clients anymore.
-          revert_display_config = true;
-          input::terminate_gamepads();
-        }
-
-        if (revert_display_config) {
-          display_device::revert_configuration();
-        }
-
-        platf::streaming_will_stop();
-      }
+      finished();
 
       BOOST_LOG(debug) << "Session ended"sv;
     }
@@ -2739,6 +2765,9 @@ namespace stream {
       if (!session.broadcast_ref) {
         return -1;
       }
+
+      // Count this stream before the control worker can clear its launch event.
+      started();
 
       session.control.expected_peer_address = addr_string;
       BOOST_LOG(debug) << "Expecting incoming session connections from "sv << addr_string;
@@ -2774,14 +2803,6 @@ namespace stream {
       session.videoThread = std::jthread {videoThread, &session};
 
       session.state.store(state_e::RUNNING, std::memory_order_relaxed);
-
-      // If this is the first session, invoke the platform callbacks
-      if (++running_sessions == 1) {
-        platf::streaming_will_start();
-#if defined SUNSHINE_TRAY && SUNSHINE_TRAY >= 1
-        system_tray::update_tray_playing(proc::proc.get_last_run_app_name());
-#endif
-      }
 
       return 0;
     }
