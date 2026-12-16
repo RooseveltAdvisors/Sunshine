@@ -21,6 +21,7 @@
 
   // local includes
   #include <src/config.h>
+  #include <src/platform/common.h>
   #import <src/platform/macos/av_audio.h>
   #include <src/platform/macos/misc.h>
 
@@ -76,6 +77,22 @@ struct ProcessSystemAudioIOProcTestParams {
  * Parameterized test class for testing Core Audio system tap functionality.
  */
 class AVAudioTest: public PlatformTestSuite, public ::testing::WithParamInterface<ProcessSystemAudioIOProcTestParams> {};
+
+/**
+ * @brief An unset microphone destination cannot select any installed output device.
+ */
+TEST_F(AVAudioTest, MicrophoneRedirectRequiresExplicitDestination) {
+  const auto saved_sink = config::audio.virtual_sink;
+  auto restore = util::fail_guard([saved_sink] {
+    config::audio.virtual_sink = saved_sink;
+  });
+  config::audio.virtual_sink.clear();
+  auto control = platf::audio_control();
+  ASSERT_NE(control, nullptr);
+  std::string failure;
+  EXPECT_EQ(control->init_mic_redirect_device(failure), -1);
+  EXPECT_FALSE(failure.empty());
+}
 
 /**
  * @brief Microphone playback is excluded from both muted and unmuted system capture taps.

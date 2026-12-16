@@ -870,7 +870,7 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             On Windows, this can select a virtual device, such as Steam Streaming Speakers, so Sunshine can
             capture desktop audio while muting the speakers. See [audio_sink](#audio_sink).
             <br>
-            On macOS, the client microphone redirect uses this setting as its output device, such as BlackHole 16ch.
+            On macOS, the client microphone redirect requires this setting to explicitly name its output device, such as BlackHole 16ch.
             Use a different device from `audio_sink`, or the client hears its own microphone.
             Sunshine does not redirect the microphone into the `audio_sink` device.
             <br>
@@ -891,7 +891,12 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
     <tr>
         <td>Example</td>
         <td colspan="2">@code{}
+            # Windows
             virtual_sink = Steam Streaming Speakers
+            # macOS
+            virtual_sink = BlackHole 16ch
+            # FreeBSD and Linux (also configure a separate audio_sink)
+            virtual_sink = sunshine_mic
             @endcode</td>
     </tr>
 </table>
@@ -927,6 +932,9 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
         <td colspan="2">
             Whether to accept microphone audio from clients that send it. Sunshine plays it into
             [virtual_sink](#virtual_sink), so host applications can record it.
+            Configure virtual_sink explicitly. FreeBSD and Linux also require a separate audio_sink.
+            Microphone packets use UDP base port + 12 (48001 by default). Allow this port through the firewall
+            and publish it when using Docker bridge networking. UPnP maps it while stream_mic is enabled.
             @note{This option is only supported on FreeBSD, Linux, and macOS.}
         </td>
     </tr>

@@ -111,6 +111,11 @@ namespace upnp {
         {{gs_https, gs_https, "TCP"s}, "Sunshine - Client HTTPS"s},
       });
 
+      if (config::audio.stream_mic) {
+        const auto mic = std::to_string(net::map_port(stream::MIC_STREAM_PORT));
+        mappings.emplace_back(mapping_t {{mic, mic, "UDP"s}, "Sunshine - Microphone"s});
+      }
+
       // Only map port for the Web Manager if it is configured to accept connection from WAN
       if (net::from_enum_string(config::nvhttp.origin_web_ui_allowed) > net::LAN) {
         mappings.emplace_back(mapping_t {{wm_http, wm_http, "TCP"s}, "Sunshine - Web UI"s});

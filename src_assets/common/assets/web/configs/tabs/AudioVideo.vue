@@ -47,16 +47,16 @@ const config = ref(props.config)
     </div>
 
 
+    <div class="mb-3">
+      <label for="virtual_sink" class="form-label">{{ $t('config.virtual_sink') }}</label>
+      <input type="text" class="form-control" id="virtual_sink"
+             :placeholder="platform === 'windows' ? $t('config.virtual_sink_placeholder') : $tp('config.virtual_sink_placeholder')"
+             v-model="config.virtual_sink" />
+      <div class="form-text">{{ platform === 'windows' ? $t('config.virtual_sink_desc') : $tp('config.virtual_sink_desc') }}</div>
+    </div>
+
     <PlatformLayout :platform="platform">
       <template #windows>
-        <!-- Virtual Sink -->
-        <div class="mb-3">
-          <label for="virtual_sink" class="form-label">{{ $t('config.virtual_sink') }}</label>
-          <input type="text" class="form-control" id="virtual_sink" :placeholder="$t('config.virtual_sink_placeholder')"
-                 v-model="config.virtual_sink" />
-          <div class="form-text">{{ $t('config.virtual_sink_desc') }}</div>
-        </div>
-
         <!-- Install Steam Audio Drivers -->
         <Checkbox class="mb-3"
                   id="install_steam_audio_drivers"

@@ -20,9 +20,19 @@
 #include <rs.h>
 
 // local includes
+#include <src/crypto.h>
 #include <src/network.h>
 
 namespace stream {
+  /**
+   * @brief Decode a microphone packet through the production sender-selection boundary.
+   * @param client_address Registered client address.
+   * @param source_address Sender address.
+   * @param ciphertext Packet encrypted with an all-zero key and IV.
+   * @return Decoded Opus payload, or no value when rejected.
+   */
+  std::optional<std::vector<std::uint8_t>> test_decode_mic_packet(std::string_view client_address, std::string_view source_address, std::string_view ciphertext);
+
   std::vector<uint8_t> concat_and_insert(uint64_t insert_size, uint64_t slice_size, const std::string_view &data1, const std::string_view &data2);
   std::optional<std::pair<std::uint16_t, std::string_view>> parse_control_packet(const ENetPacket &packet);
   bool test_receive_ping_endpoints(bool session_id_pings);
@@ -137,4 +147,24 @@ TEST(ControlPacketTests, AcceptsTypeAndPayload) {
   ASSERT_TRUE(message);
   EXPECT_EQ(message->first, 0x0206);
   EXPECT_EQ(message->second, "abc");
+}
+
+/**
+ * @brief Even a correctly encrypted Opus packet must come from the registered client's address.
+ */
+TEST(StreamMicrophoneTests, RejectsPacketsFromUnrelatedAddresses) {
+  const std::string opus_silence {"\xf8\xff\xfe", 3};
+  crypto::aes_t iv(16, 0);
+  crypto::cipher::cbc_t cipher(crypto::aes_t(16, 0), true);
+  std::vector<std::uint8_t> encrypted(32);
+  const auto size = cipher.encrypt(opus_silence, encrypted.data(), &iv);
+  ASSERT_GT(size, 0);
+  const std::string_view payload {reinterpret_cast<const char *>(encrypted.data()), static_cast<std::size_t>(size)};
+  const auto accepted = stream::test_decode_mic_packet("192.0.2.1", "192.0.2.1", payload);
+  ASSERT_TRUE(accepted);
+  EXPECT_EQ(std::string(accepted->begin(), accepted->end()), opus_silence);
+  EXPECT_FALSE(stream::test_decode_mic_packet("192.0.2.1", "192.0.2.2", payload));
+  EXPECT_FALSE(stream::test_decode_mic_packet("192.0.2.1", "2001:db8::1", payload));
+  EXPECT_TRUE(stream::test_decode_mic_packet("192.0.2.1", "::ffff:192.0.2.1", payload));
+  EXPECT_FALSE(stream::test_decode_mic_packet("192.0.2.1", "192.0.2.1", opus_silence));
 }

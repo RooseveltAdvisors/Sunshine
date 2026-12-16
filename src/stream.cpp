@@ -324,7 +324,6 @@ namespace stream {
   };
 
   constexpr std::uint8_t MIC_PACKET_TYPE_OPUS = 0x60;
-  constexpr std::uint8_t MIC_PACKET_TYPE_OPUS_ALT = 0x61;
 
   struct mic_packet_t {
     RTP_PACKET rtp;
@@ -511,13 +510,13 @@ namespace stream {
       std::uint32_t key_id;
       boost::asio::ip::address client_address;
       std::optional<udp::endpoint> source_endpoint;
-      std::optional<crypto::cipher::cbc_t> cipher;
+      crypto::cipher::cbc_t cipher;
 
       mic_session_ctx_t(
         std::uint32_t session_id,
         std::uint32_t key_id,
         boost::asio::ip::address client_address,
-        std::optional<crypto::cipher::cbc_t> cipher
+        crypto::cipher::cbc_t cipher
       ):
           session_id {session_id},
           key_id {key_id},
@@ -528,7 +527,6 @@ namespace stream {
     std::unordered_map<std::uint32_t, std::shared_ptr<mic_session_ctx_t>> mic_sessions;
     std::mutex mic_session_mutex;
     std::atomic<bool> mic_socket_enabled { false };
-    std::atomic<std::uint32_t> mic_session_count { 0 };
 
     control_server_t control_server;  ///< ENet server for GameStream control packets.
   };
@@ -618,9 +616,6 @@ namespace stream {
     if (mic_registered && broadcast_ref) {
       std::lock_guard lock(broadcast_ref->mic_session_mutex);
       broadcast_ref->mic_sessions.erase(launch_session_id);
-      if (broadcast_ref->mic_session_count.load() > 0) {
-        broadcast_ref->mic_session_count.fetch_sub(1);
-      }
     }
   }
 
@@ -1498,49 +1493,30 @@ namespace stream {
   }
 
   /**
-   * @brief Receive and mix microphone packets while allowing idle sessions to stop.
-   * @param ctx Broadcast context with a nonblocking microphone socket.
+   * @brief Decode microphone audio only with sessions matching the sender address.
+   * @param ctx Broadcast context owning the registered microphone sessions.
+   * @param audio_data Encrypted Opus payload.
+   * @param data_size Payload size in bytes.
+   * @param sequence_number Packet sequence used to derive the CBC IV.
+   * @param source_endpoint Sender endpoint used to select matching sessions.
+   * @param decoded_payload Receives the decoded Opus packet.
+   * @return Matching session on success, or nullptr when no matching session decodes it.
    */
-  void micBroadcastThread(broadcast_ctx_t &ctx) {
-    mic_mixer::mixer_t mixer;
-    std::unordered_set<std::uint32_t> mixer_sources;
-    bool mic_device_initialized = false;
-    audio::audio_ctx_ref_t mic_audio_ref;
-
-    auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
-
-    auto release_mic_device = [&]() {
-      if (mic_device_initialized) {
-        audio::release_mic_device();
-        BOOST_LOG(debug) << "Microphone redirect session released"sv;
-      }
-      mic_device_initialized = false;
-      mixer.clear();
-      mixer_sources.clear();
-    };
-
-    auto fg = util::fail_guard([&]() {
-      release_mic_device();
-    });
-
-    std::array<char, 2048> mic_recv_buffer;
-    udp::endpoint peer;
-
+  std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t> decode_mic_packet(
+    broadcast_ctx_t &ctx,
+    const std::uint8_t *audio_data,
+    std::size_t data_size,
+    std::uint16_t sequence_number,
+    const udp::endpoint &source_endpoint,
+    std::vector<std::uint8_t> &decoded_payload
+  ) {
     auto decode_candidate_payload = [](const std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t> &mic_session,
                                       const std::uint8_t *audio_data,
                                       std::size_t data_size,
                                       std::uint16_t sequence_number,
                                       std::vector<std::uint8_t> &decoded_payload) -> bool {
       decoded_payload.clear();
-      if (!mic_session->cipher) {
-        if (!mic_mixer::is_valid_opus_packet(audio_data, data_size)) {
-          return false;
-        }
-        decoded_payload.assign(audio_data, audio_data + data_size);
-        return true;
-      }
-
-      auto &cipher_ctx = *mic_session->cipher;
+      auto &cipher_ctx = mic_session->cipher;
       crypto::aes_t current_iv(16);
       const auto iv_sequence = mic_session->key_id + sequence_number;
       const auto iv_sequence_be = util::endian::big<std::uint32_t>(iv_sequence);
@@ -1555,6 +1531,65 @@ namespace stream {
              mic_mixer::is_valid_opus_packet(decoded_payload.data(), decoded_payload.size());
     };
 
+    const auto source_address = net::normalize_address(source_endpoint.address());
+    std::vector<std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t>> candidates;
+    {
+      std::lock_guard<std::mutex> lock(ctx.mic_session_mutex);
+      for (const auto &[session_id, session] : ctx.mic_sessions) {
+        (void) session_id;
+        if (session->client_address == source_address) {
+          candidates.emplace_back(session);
+        }
+      }
+    }
+
+    if (candidates.empty()) {
+      return nullptr;
+    }
+
+    // Sessions that last decrypted a packet from this exact endpoint are tried first.
+    std::ranges::stable_partition(candidates, [&source_endpoint](const auto &candidate) {
+      return candidate->source_endpoint == source_endpoint;
+    });
+
+    std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t> mic_session;
+    for (const auto &candidate : candidates) {
+      if (decode_candidate_payload(candidate, audio_data, data_size, sequence_number, decoded_payload)) {
+        mic_session = candidate;
+        break;
+      }
+    }
+
+    return mic_session;
+  }
+
+  /**
+   * @brief Receive and mix microphone packets while allowing idle sessions to stop.
+   * @param ctx Broadcast context with a nonblocking microphone socket.
+   */
+  void micBroadcastThread(broadcast_ctx_t &ctx) {
+    mic_mixer::mixer_t mixer;
+    bool mic_device_initialized = false;
+    audio::audio_ctx_ref_t mic_audio_ref;
+
+    auto broadcast_shutdown_event = mail::man->event<bool>(mail::broadcast_shutdown);
+
+    auto release_mic_device = [&]() {
+      if (mic_device_initialized) {
+        audio::release_mic_device();
+        BOOST_LOG(debug) << "Microphone redirect session released"sv;
+      }
+      mic_device_initialized = false;
+      mixer.clear();
+    };
+
+    auto fg = util::fail_guard([&]() {
+      release_mic_device();
+    });
+
+    std::array<char, 2048> mic_recv_buffer;
+    udp::endpoint peer;
+
     auto process_audio_data = [&](const std::uint8_t *audio_data,
                                 std::size_t data_size,
                                 std::uint16_t sequence_number,
@@ -1564,40 +1599,8 @@ namespace stream {
         return;
       }
 
-      const auto source_address = net::normalize_address(source_endpoint.address());
-      std::vector<std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t>> candidates;
-      {
-        std::lock_guard<std::mutex> lock(ctx.mic_session_mutex);
-        for (const auto &[session_id, session] : ctx.mic_sessions) {
-          (void) session_id;
-          if (session->client_address == source_address) {
-            candidates.emplace_back(session);
-          }
-        }
-        if (candidates.empty()) {
-          for (const auto &[session_id, session] : ctx.mic_sessions) {
-            candidates.emplace_back(session);
-          }
-        }
-      }
-
-      if (candidates.empty()) {
-        return;
-      }
-
-      // Sessions that last decrypted a packet from this exact endpoint are tried first.
-      std::ranges::stable_partition(candidates, [&source_endpoint](const auto &candidate) {
-        return candidate->source_endpoint == source_endpoint;
-      });
-
       std::vector<std::uint8_t> decoded_payload;
-      std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t> mic_session;
-      for (const auto &candidate : candidates) {
-        if (decode_candidate_payload(candidate, audio_data, data_size, sequence_number, decoded_payload)) {
-          mic_session = candidate;
-          break;
-        }
-      }
+      auto mic_session = decode_mic_packet(ctx, audio_data, data_size, sequence_number, source_endpoint, decoded_payload);
 
       if (!mic_session || !mic_device_initialized) {
         return;
@@ -1607,7 +1610,6 @@ namespace stream {
       if (!mixer.add_source(mic_session->session_id)) {
         return;
       }
-      mixer_sources.insert(mic_session->session_id);
       mixer.push_packet(
         mic_session->session_id,
         decoded_payload.data(),
@@ -1630,7 +1632,12 @@ namespace stream {
     };
 
     while (!broadcast_shutdown_event->peek() && ctx.mic_socket_enabled.load()) {
-      if (ctx.mic_session_count.load() == 0) {
+      bool no_mic_sessions;
+      {
+        std::lock_guard lock(ctx.mic_session_mutex);
+        no_mic_sessions = ctx.mic_sessions.empty();
+      }
+      if (no_mic_sessions) {
         if (mic_device_initialized) {
           release_mic_device();
         }
@@ -1662,7 +1669,7 @@ namespace stream {
       const auto received_bytes = ctx.mic_sock.receive_from(asio::buffer(mic_recv_buffer), peer, 0, ec);
       if (!ec && received_bytes > sizeof(mic_packet_t)) {
         auto *header = reinterpret_cast<mic_packet_t *>(mic_recv_buffer.data());
-        if (header->rtp.packetType == MIC_PACKET_TYPE_OPUS || header->rtp.packetType == MIC_PACKET_TYPE_OPUS_ALT) {
+        if (header->rtp.packetType == MIC_PACKET_TYPE_OPUS) {
           uint16_t sequence_number = util::endian::little(header->rtp.sequenceNumber);
           auto timestamp_ms = util::endian::little(header->rtp.timestamp);
           std::size_t data_size = received_bytes - sizeof(mic_packet_t);
@@ -1802,6 +1809,30 @@ namespace stream {
   }
 
 #ifdef SUNSHINE_TESTS
+  /**
+   * @brief Exercise microphone decoding without opening an audio output device.
+   * @param client_address Registered client address.
+   * @param source_address Packet sender address.
+   * @param ciphertext Payload encrypted with an all-zero key and IV at sequence zero.
+   * @return Decoded packet, or an empty optional when the sender or payload is rejected.
+   */
+  std::optional<std::vector<std::uint8_t>> test_decode_mic_packet(
+    std::string_view client_address,
+    std::string_view source_address,
+    std::string_view ciphertext
+  ) {
+    broadcast_ctx_t ctx;
+    ctx.mic_sessions.emplace(1, std::make_shared<broadcast_ctx_t::mic_session_ctx_t>(
+      1, 0, net::normalize_address(asio::ip::make_address(client_address)), crypto::cipher::cbc_t(crypto::aes_t(16, 0), true)
+    ));
+    std::vector<std::uint8_t> decoded;
+    if (!decode_mic_packet(ctx, reinterpret_cast<const std::uint8_t *>(ciphertext.data()), ciphertext.size(), 0,
+                           udp::endpoint {asio::ip::make_address(source_address), 12345}, decoded)) {
+      return std::nullopt;
+    }
+    return decoded;
+  }
+
   /**
    * @brief Exercise production ping routing with concurrent loopback audio and video receives.
    * @param session_id_pings Use session-ID pings instead of legacy address-based pings.
@@ -2661,9 +2692,8 @@ namespace stream {
           session.launch_session_id,
           session.audio.avRiKeyId,
           net::normalize_address(addr),
-          std::optional<crypto::cipher::cbc_t>(std::in_place, session.audio.cipher.key, session.audio.cipher.padding)
+          crypto::cipher::cbc_t(session.audio.cipher.key, session.audio.cipher.padding)
         );
-        session.broadcast_ref->mic_session_count.fetch_add(1);
         session.mic_registered = true;
         BOOST_LOG(info) << "Microphone session "sv << session.launch_session_id << " registered"sv;
       }

@@ -144,7 +144,11 @@ namespace platf {
       return text;
     }
 
-    /// The output device named by `virtual_sink` (name or UID); without that setting, the first virtual one.
+    /**
+     * @brief Find the output device explicitly named by virtual_sink.
+     * @param wanted Nonempty configured device name or UID.
+     * @return Matching output device, or kAudioObjectUnknown when missing.
+     */
     static AudioDeviceID
     find_device(const std::string &wanted) {
       AudioObjectPropertyAddress address { kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
@@ -157,45 +161,25 @@ namespace platf {
         return kAudioObjectUnknown;
       }
 
-      if (!wanted.empty()) {
-        // Pass 1: exact match on Device UID
-        for (auto device : devices) {
-          AudioObjectPropertyAddress streams { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
-          UInt32 streams_size = 0;
-          if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &streams_size) != noErr || streams_size == 0) {
-            continue;
-          }
-          if (string_property(device, kAudioDevicePropertyDeviceUID) == wanted) {
-            return device;
-          }
-        }
-        // Pass 2: match on Device Name
-        for (auto device : devices) {
-          AudioObjectPropertyAddress streams { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
-          UInt32 streams_size = 0;
-          if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &streams_size) != noErr || streams_size == 0) {
-            continue;
-          }
-          if (string_property(device, kAudioObjectPropertyName) == wanted) {
-            return device;
-          }
-        }
-        return kAudioObjectUnknown;
-      }
-
-      // Default: first device with virtual transport type
+      // Pass 1: exact match on Device UID
       for (auto device : devices) {
         AudioObjectPropertyAddress streams { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
         UInt32 streams_size = 0;
         if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &streams_size) != noErr || streams_size == 0) {
-          continue;  // no output side
+          continue;
         }
-
-        AudioObjectPropertyAddress transport_address { kAudioDevicePropertyTransportType, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain };
-        UInt32 transport = 0;
-        UInt32 transport_size = sizeof(transport);
-        if (AudioObjectGetPropertyData(device, &transport_address, 0, nullptr, &transport_size, &transport) == noErr &&
-            transport == kAudioDeviceTransportTypeVirtual) {
+        if (string_property(device, kAudioDevicePropertyDeviceUID) == wanted) {
+          return device;
+        }
+      }
+      // Pass 2: match on Device Name
+      for (auto device : devices) {
+        AudioObjectPropertyAddress streams { kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain };
+        UInt32 streams_size = 0;
+        if (AudioObjectGetPropertyDataSize(device, &streams, 0, nullptr, &streams_size) != noErr || streams_size == 0) {
+          continue;
+        }
+        if (string_property(device, kAudioObjectPropertyName) == wanted) {
           return device;
         }
       }
@@ -239,17 +223,20 @@ namespace platf {
 
     /**
      * @brief Open the output device that plays client microphone audio.
-     * @param wanted Device name or UID from `virtual_sink`, or empty for the first virtual device.
+     * @param wanted Device name or UID explicitly configured in virtual_sink.
      * @param capture_sink Device name from `audio_sink`, which must not receive the microphone.
      * @param failure Receives the reason when the device cannot be opened.
      * @return The started redirect, or nullptr on failure.
      */
     static std::unique_ptr<mic_redirect_t>
     open(const std::string &wanted, const std::string &capture_sink, std::string &failure) {
+      if (wanted.empty()) {
+        failure = "set virtual_sink to the output device for client microphone audio";
+        return nullptr;
+      }
       auto device = find_device(wanted);
       if (device == kAudioObjectUnknown) {
-        failure = "no "s + (wanted.empty() ? "virtual audio output device"s : "output device named ["s + wanted + ']') +
-                  " found. Install a virtual audio driver, or set 'virtual_sink'.";
+        failure = "no output device named ["s + wanted + "] found. Set virtual_sink to an available output device.";
         return nullptr;
       }
 

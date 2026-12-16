@@ -17,6 +17,7 @@
 #include <future>
 #include <memory>
 #include <string>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -476,4 +477,51 @@ TEST_F(RtspPlaceboTest, LaunchAcceptanceBlocksExpiryCleanup) {
   acceptance.unlock();
   expiry.get();
   EXPECT_EQ(proc::proc.running(), 0);
+}
+
+/**
+ * @brief Commandless detached applications remain resumable after disconnect and launch expiry.
+ */
+TEST_F(RtspPlaceboTest, KeepsCommandlessAppsWithDetachedCommands) {
+  proc::ctx_t app {};
+  app.name = "Detached app";
+  app.id = "44";
+#ifdef _WIN32
+  app.detached = {"cmd /c exit 0"};
+#else
+  app.detached = {"true"};
+#endif
+  ASSERT_EQ(launch(std::move(app)), 0);
+  EXPECT_FALSE(proc::proc.is_placebo());
+  rtsp_stream::clear_placebo_app(false);
+  EXPECT_EQ(proc::proc.running(), 44);
+
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 44);
+}
+
+/**
+ * @brief Auto-detached commands remain resumable after disconnect and launch expiry.
+ */
+TEST_F(RtspPlaceboTest, KeepsCommandsThatAutoDetachAfterExiting) {
+  proc::ctx_t app {};
+  app.name = "Auto-detached app";
+  app.id = "45";
+  app.auto_detach = true;
+#ifdef _WIN32
+  app.cmd = "cmd /c exit 0";
+#else
+  app.cmd = "true";
+#endif
+  ASSERT_EQ(launch(std::move(app)), 0);
+  std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  ASSERT_EQ(proc::proc.running(), 45);
+  EXPECT_FALSE(proc::proc.is_placebo());
+  rtsp_stream::clear_placebo_app(false);
+  EXPECT_EQ(proc::proc.running(), 45);
+
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+  rtsp_stream::test_support::expire_launch_session();
+  EXPECT_EQ(proc::proc.running(), 45);
 }

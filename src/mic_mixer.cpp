@@ -109,7 +109,6 @@ namespace mic_mixer {
     bool
     queue_packet(
       source_t &source,
-      stats_t &stats,
       std::int64_t playout_slot,
       std::int64_t current_playout_slot,
       const std::uint8_t *data,
@@ -119,7 +118,6 @@ namespace mic_mixer {
         queued_packet_t {std::vector<std::uint8_t> {data, data + size}}
       );
       if (!inserted) {
-        ++stats.duplicate_packets;
         return false;
       }
 
@@ -131,7 +129,6 @@ namespace mic_mixer {
       }
 
       // 实时输入优先保留最接近播放时钟的数据，最远的未来包先丢弃。
-      ++stats.buffer_overflow_packets;
       if (source.overflow_events == 0) {
         source.overflow_window_start_slot = current_playout_slot;
       }
@@ -162,7 +159,6 @@ namespace mic_mixer {
     std::unordered_map<source_id_t, source_t> sources;
     std::int64_t next_playout_slot {0};
     std::vector<std::int64_t> mix_sums = std::vector<std::int64_t>(frame_samples);
-    stats_t stats;
   };
 
   mixer_t::mixer_t():
@@ -199,11 +195,6 @@ namespace mic_mixer {
   }
 
   void
-  mixer_t::remove_source(source_id_t source_id) {
-    impl_->sources.erase(source_id);
-  }
-
-  void
   mixer_t::clear() {
     impl_->sources.clear();
     impl_->next_playout_slot = 0;
@@ -230,12 +221,11 @@ namespace mic_mixer {
         timestamp_ms,
         impl_->next_playout_slot + static_cast<std::int64_t>(jitter_buffer_frames)
       );
-      return queue_packet(source, impl_->stats, source.anchor_playout_slot, impl_->next_playout_slot, data, size);
+      return queue_packet(source, source.anchor_playout_slot, impl_->next_playout_slot, data, size);
     }
 
     const auto distance = sequence_distance(sequence_number, *source.max_sequence);
     if (distance == 0) {
-      ++impl_->stats.duplicate_packets;
       return false;
     }
 
@@ -247,18 +237,16 @@ namespace mic_mixer {
       // 只有随后收到连续包才确认发送端已重启，避免单个迟到包重置解码状态。
       if (!source.expected_restart_sequence || sequence_number != *source.expected_restart_sequence) {
         source.expected_restart_sequence = static_cast<std::uint16_t>(sequence_number + 1);
-        ++impl_->stats.late_packets;
         return false;
       }
 
-      ++impl_->stats.timeline_reanchors;
       reset_timeline(
         source,
         sequence_number,
         timestamp_ms,
         impl_->next_playout_slot + static_cast<std::int64_t>(jitter_buffer_frames)
       );
-      return queue_packet(source, impl_->stats, source.anchor_playout_slot, impl_->next_playout_slot, data, size);
+      return queue_packet(source, source.anchor_playout_slot, impl_->next_playout_slot, data, size);
     }
 
     if (distance > 0) {
@@ -278,14 +266,13 @@ namespace mic_mixer {
       if (timestamp_discontinuous || too_far_ahead || inactive_timeline_expired) {
         // 客户端暂停、时钟跳变、大段丢包或非活跃时间线已过期后，
         // 不追赶旧时间线；从当前主机播放时钟重新缓冲两帧。
-        ++impl_->stats.timeline_reanchors;
         reset_timeline(
           source,
           sequence_number,
           timestamp_ms,
           impl_->next_playout_slot + static_cast<std::int64_t>(jitter_buffer_frames)
         );
-        return queue_packet(source, impl_->stats, source.anchor_playout_slot, impl_->next_playout_slot, data, size);
+        return queue_packet(source, source.anchor_playout_slot, impl_->next_playout_slot, data, size);
       }
 
       source.max_sequence = sequence_number;
@@ -300,7 +287,6 @@ namespace mic_mixer {
     }
 
     if (target_slot < impl_->next_playout_slot) {
-      ++impl_->stats.late_packets;
       return false;
     }
 
@@ -317,7 +303,6 @@ namespace mic_mixer {
         overflow_window_active &&
         (source.last_reanchor_slot < 0 ||
          impl_->next_playout_slot - source.last_reanchor_slot > overflow_reanchor_cooldown_frames)) {
-      ++impl_->stats.timeline_reanchors;
       reset_timeline(
         source,
         sequence_number,
@@ -325,10 +310,10 @@ namespace mic_mixer {
         impl_->next_playout_slot + static_cast<std::int64_t>(jitter_buffer_frames)
       );
       source.last_reanchor_slot = impl_->next_playout_slot;
-      return queue_packet(source, impl_->stats, source.anchor_playout_slot, impl_->next_playout_slot, data, size);
+      return queue_packet(source, source.anchor_playout_slot, impl_->next_playout_slot, data, size);
     }
 
-    return queue_packet(source, impl_->stats, target_slot, impl_->next_playout_slot, data, size);
+    return queue_packet(source, target_slot, impl_->next_playout_slot, data, size);
   }
 
   std::optional<std::vector<std::int16_t>>
@@ -360,7 +345,6 @@ namespace mic_mixer {
       }
 
       if (!decode_frame(source, packet)) {
-        ++impl_->stats.decode_failures;
         if (packet) {
           source.packets.erase(packet_it);
         }
@@ -375,7 +359,6 @@ namespace mic_mixer {
         source.consecutive_plc_frames = 0;
       }
       else {
-        ++impl_->stats.plc_frames;
         ++source.consecutive_plc_frames;
       }
 
@@ -408,7 +391,6 @@ namespace mic_mixer {
     }
 
     impl_->next_playout_slot += static_cast<std::int64_t>(frame_count);
-    impl_->stats.skipped_playout_frames += frame_count;
     for (auto &[source_id, source] : impl_->sources) {
       (void) source_id;
       while (!source.packets.empty() && source.packets.begin()->first < impl_->next_playout_slot) {
@@ -423,8 +405,4 @@ namespace mic_mixer {
     }
   }
 
-  stats_t
-  mixer_t::take_stats() {
-    return std::exchange(impl_->stats, {});
-  }
 }  // namespace mic_mixer

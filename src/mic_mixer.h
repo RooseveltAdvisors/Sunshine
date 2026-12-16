@@ -17,16 +17,6 @@ namespace mic_mixer {
   constexpr std::size_t frame_samples = sample_rate / 50;
   constexpr std::size_t jitter_buffer_frames = 2;
 
-  struct stats_t {
-    std::uint64_t duplicate_packets {0};
-    std::uint64_t late_packets {0};
-    std::uint64_t buffer_overflow_packets {0};
-    std::uint64_t timeline_reanchors {0};
-    std::uint64_t plc_frames {0};
-    std::uint64_t decode_failures {0};
-    std::uint64_t skipped_playout_frames {0};
-  };
-
   /**
    * @brief Validate that a payload contains a decodable Opus packet shape.
    */
@@ -47,12 +37,6 @@ namespace mic_mixer {
      */
     bool
     add_source(source_id_t source_id);
-
-    /**
-     * @brief Remove a microphone source and its queued audio.
-     */
-    void
-    remove_source(source_id_t source_id);
 
     /**
      * @brief Remove every microphone source.
@@ -84,12 +68,6 @@ namespace mic_mixer {
      */
     void
     skip_playout_frames(std::size_t frame_count);
-
-    /**
-     * @brief Return and reset diagnostics accumulated by the mixer thread.
-     */
-    stats_t
-    take_stats();
 
   private:
     struct impl_t;

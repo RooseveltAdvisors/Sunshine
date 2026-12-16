@@ -67,7 +67,7 @@ namespace rtsp_stream {
 
   /**
    * @brief End a placebo app, such as Desktop, after its last stream has ended.
-   * @details A placebo app has no process whose exit would end it, so it would stay running with no client.
+   * @details Desktop has neither a command nor detached commands, so it would stay running with no client.
    *          A pending launch keeps it for the client that is about to resume it.
    * @param launch_pending Whether a launch or resume is waiting for its RTSP handshake.
    */

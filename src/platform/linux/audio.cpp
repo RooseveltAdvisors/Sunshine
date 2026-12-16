@@ -427,6 +427,10 @@ namespace platf {
      * @brief PulseAudio server controller that creates and removes Sunshine sinks.
      */
     class server_t: public audio_control_t {
+      static constexpr auto stereo = "sink-sunshine-stereo";  ///< Stereo desktop capture sink.
+      static constexpr auto surround51 = "sink-sunshine-surround51";  ///< 5.1 desktop capture sink.
+      static constexpr auto surround71 = "sink-sunshine-surround71";  ///< 7.1 desktop capture sink.
+
       enum ctx_event_e : int {
         ready,
         terminated,
@@ -570,10 +574,6 @@ namespace platf {
        * @return Host and virtual sink names when the backend can report them.
        */
       std::optional<sink_t> sink_info() override {
-        constexpr auto stereo = "sink-sunshine-stereo";
-        constexpr auto surround51 = "sink-sunshine-surround51";
-        constexpr auto surround71 = "sink-sunshine-surround71";
-
         auto alarm = safe::make_alarm<int>();
 
         sink_t sink;
@@ -806,7 +806,7 @@ namespace platf {
        */
       int init_mic_redirect_device(std::string &failure) override {
         const auto &sink = config::audio.virtual_sink;
-        if (sink.empty() || config::audio.sink.empty() || sink == config::audio.sink || sink == "sink-sunshine-stereo"sv || sink == "sink-sunshine-surround51"sv || sink == "sink-sunshine-surround71"sv) {
+        if (sink.empty() || config::audio.sink.empty() || sink == config::audio.sink || sink == stereo || sink == surround51 || sink == surround71) {
           failure = "set virtual_sink to a dedicated PulseAudio sink and audio_sink to a different desktop sink";
           return -1;
         }
