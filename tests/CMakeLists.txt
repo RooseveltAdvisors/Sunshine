@@ -208,19 +208,10 @@ target_include_directories(${PROJECT_NAME} BEFORE PRIVATE "${CMAKE_SOURCE_DIR}")
 # Preserve repository-relative paths for source and installed-test layouts.
 # Using configure_file ensures files are copied when they change between builds
 set(INTEGRATION_TEST_FILES
-    "cmake/compile_definitions/macos.cmake"
-    "cmake/dependencies/Boost_Sunshine.cmake"
-    "cmake/macros/common.cmake"
-    "cmake/prep/options.cmake"
-    "package-lock.cmake"
-    "packaging/linux/Arch/PKGBUILD"
-    "packaging/linux/flatpak/modules/boost.json"
     "packaging/linux/flatpak/scripts/additional-install.sh"
-    "scripts/linux_build.sh"
     "src/config.cpp"
     "src_assets/common/assets/web/Config.vue"
     "src_assets/common/assets/web/locale.js"
-    "docs/building.md"
     "docs/configuration.md"
     "docs/getting_started.md"
     "docs/troubleshooting.md"
@@ -234,18 +225,6 @@ set(INTEGRATION_TEST_FILES
     "src_assets/linux/misc/60-sunshine.rules"
     "tests/scripts/test_additional_install.sh"
 )
-
-if(EXISTS "${CMAKE_SOURCE_DIR}/packaging/linux/copr/Sunshine.spec")
-    list(APPEND INTEGRATION_TEST_FILES "packaging/linux/copr/Sunshine.spec")
-    list(APPEND TEST_DEFINITIONS SUNSHINE_COPR_SPEC_FIXTURE_AVAILABLE)
-endif()
-
-if(APPLE)
-    list(APPEND INTEGRATION_TEST_FILES
-        ".github/workflows/ci-macos.yml"
-        "scripts/macos_build.sh"
-    )
-endif()
 
 foreach(file ${INTEGRATION_TEST_FILES})
     configure_file(

@@ -2736,7 +2736,6 @@ namespace stream {
       };
       auto force_kill = task_pool.pushDelayed(task, 10s).task_id;
       auto fg = util::fail_guard([&force_kill]() {
-        // Cancel the kill task if we manage to return from this function
         task_pool.cancel(force_kill);
       });
 
@@ -2746,6 +2745,9 @@ namespace stream {
       session.audioThread.join();
       BOOST_LOG(debug) << "Waiting for control to end..."sv;
       session.controlEnd.view();
+      task_pool.cancel(force_kill);
+      fg.disable();
+
       // Reset input on session stop to avoid stuck repeated keys
       BOOST_LOG(debug) << "Resetting Input..."sv;
       input::reset(session.input);
