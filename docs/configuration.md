@@ -819,8 +819,8 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             <br>
             **macOS:**
             <br>
-            Sunshine can only access microphones on macOS due to system limitations.
-            To stream system audio use
+            Leave `audio_sink` blank to use native system audio capture on macOS 14.0 and newer.
+            To capture through a loopback device instead, configure its input device name, such as
             [Soundflower](https://github.com/mattingalls/Soundflower) or
             [BlackHole](https://github.com/ExistentialAudio/BlackHole).
             <br>
@@ -833,7 +833,7 @@ consent prompt for directory ACLs, so the Web UI shows setup steps for correctin
             @endcode
             If you have multiple audio devices with identical names, use the Device ID instead.
             }
-            @attention{If you want to mute the host speakers, use
+            @attention{On Windows, if you want to mute the host speakers, use
             [virtual_sink](#virtual_sink) instead.}
         </td>
     </tr>

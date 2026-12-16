@@ -568,13 +568,7 @@ If a macOS privacy switch is enabled but Sunshine still reports access denied, r
 installed app again. Development builds should use a consistent Apple-issued signing identity so macOS can recognize
 the app across updates.
 
-Sunshine supports native system audio capture on macOS 14.0 (Sonoma) and newer via Apple’s Audio Tap API.
-To use it, simply leave the **Audio Sink** setting blank.
-
-If you prefer to manage your own loopback device, you can still use
-[Soundflower](https://github.com/mattingalls/Soundflower) or
-[BlackHole](https://github.com/ExistentialAudio/BlackHole)
-and enter its device name in the [audio_sink](configuration.md#audio_sink) field.
+See [audio_sink](configuration.md#audio_sink) to choose native system audio capture or a loopback device.
 
 > [!NOTE]
 > Command Keys are not forwarded by Moonlight. Right Option-Key is mapped to CMD-Key.
@@ -742,6 +736,8 @@ All shortcuts start with `Ctrl+Alt+Shift`, just like Moonlight.
 * The "Desktop" app works the same as any other application except it has no commands. It does not start an application,
   instead it simply starts a stream. If you removed it and would like to get it back, just add a new application with
   the name "Desktop" and "desktop.png" as the image path.
+  Apps with neither a command nor detached commands end when the last client disconnects, running their preparation
+  undo commands. A pending launch or resume keeps the app active until the client connects or the request times out.
 * If inputs (mouse, keyboard, gamepads...) aren't working after connecting:
 
   * On FreeBSD/Linux, add the user running sunshine to the `input` group.

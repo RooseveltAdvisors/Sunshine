@@ -11,22 +11,34 @@
 #include <vector>
 
 namespace mic_mixer {
-  using source_id_t = std::uint32_t;
+  using source_id_t = std::uint32_t;  ///< Launch session identifier for an independent decoder.
 
-  constexpr std::uint32_t sample_rate = 48000;
-  constexpr std::size_t frame_samples = sample_rate / 50;
-  constexpr std::size_t jitter_buffer_frames = 2;
+  constexpr std::uint32_t sample_rate = 48000;  ///< Opus decoding and PCM output rate in hertz.
+  constexpr std::size_t frame_samples = sample_rate / 50;  ///< Samples per 20 ms mono frame.
+  constexpr std::size_t jitter_buffer_frames = 2;  ///< Initial playout delay in frames.
 
   /**
-   * @brief Validate that a payload contains a decodable Opus packet shape.
+   * @brief Check whether an Opus packet reports a 20 ms duration at the mixer sample rate.
+   * @param data Packet bytes; full decoding is deferred until playout.
+   * @param size Packet size in bytes.
+   * @return True when the packet reports exactly frame_samples samples.
    */
   bool
   is_valid_opus_packet(const std::uint8_t *data, std::size_t size);
 
+  /**
+   * @brief Decode independent client streams and average their active mono frames.
+   * @details Calls must be serialized by the microphone receive thread; the mixer has no internal synchronization.
+   */
   class mixer_t {
   public:
-    // 该类型不提供内部同步，所有成员函数都必须由麦克风接收线程串行调用。
+    /**
+     * @brief Create an empty mixer with its playout clock at zero.
+     */
     mixer_t();
+    /**
+     * @brief Release all source decoders and queued packets.
+     */
     ~mixer_t();
 
     mixer_t(const mixer_t &) = delete;
@@ -34,18 +46,26 @@ namespace mic_mixer {
 
     /**
      * @brief Add an independently decoded microphone source.
+     * @param source_id Launch session identifier.
+     * @return True if the source exists or its decoder was created, false on decoder failure.
      */
     bool
     add_source(source_id_t source_id);
 
     /**
-     * @brief Remove every microphone source.
+     * @brief Remove every microphone source and reset the playout clock.
      */
     void
     clear();
 
     /**
      * @brief Queue one Opus packet for a source's playout timeline.
+     * @param source_id Previously added source identifier.
+     * @param data Encoded Opus packet bytes, copied when queued.
+     * @param size Packet size in bytes.
+     * @param sequence_number Wrapping packet sequence number.
+     * @param timestamp_ms Optional wrapping client timestamp in milliseconds.
+     * @return True if the packet was retained for playout, false if rejected or dropped.
      */
     bool
     push_packet(
@@ -57,14 +77,15 @@ namespace mic_mixer {
     );
 
     /**
-     * @brief Mix one queued frame from every source into a mono PCM frame.
-     * @return An empty optional when no source currently has audio queued.
+     * @brief Advance one frame and mix decoded audio, including bounded packet-loss concealment.
+     * @return A mono PCM frame, or an empty optional when no source contributes decoded samples.
      */
     std::optional<std::vector<std::int16_t>>
     mix_next_frame();
 
     /**
      * @brief Advance the playout clock without decoding missed frames.
+     * @param frame_count Frames to skip, discarding expired packets and resetting decoder state when nonzero.
      */
     void
     skip_playout_frames(std::size_t frame_count);
