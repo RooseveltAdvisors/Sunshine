@@ -13,6 +13,7 @@
 // standard includes
 #include <array>
 #include <chrono>
+#include <cstdlib>
 #include <format>
 #include <future>
 #include <memory>
@@ -670,8 +671,15 @@ TEST_F(RtspPlaceboTest, KeepsCommandlessAppsWithDetachedCommands) {
 
 /**
  * @brief Auto-detached commands remain resumable after disconnect and launch expiry.
+ * @details Windows GitHub CI denies the interactive process launch used by this fixture.
+ *          Desktop Windows and POSIX environments still exercise the auto-detach cleanup.
  */
 TEST_F(RtspPlaceboTest, KeepsCommandsThatAutoDetachAfterExiting) {
+#ifdef _WIN32
+  if (const auto *github_actions = std::getenv("GITHUB_ACTIONS"); github_actions && std::string {github_actions} == "true") {
+    GTEST_SKIP() << "Windows GitHub CI denies interactive process launches, as covered by the external-command tests";
+  }
+#endif
   proc::ctx_t app {};
   app.name = "Auto-detached app";
   app.id = "45";
