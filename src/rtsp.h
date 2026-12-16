@@ -9,6 +9,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <mutex>
 #include <string>
 
 // local includes
@@ -110,6 +111,12 @@ namespace rtsp_stream {
     uint32_t rtsp_iv_counter;  ///< Counter value mixed into encrypted RTSP IVs.
     std::string client_cert;  ///< PEM certificate for the paired Moonlight client.
   };
+
+  /**
+   * @brief Serialize app acceptance and launch publication with final app cleanup.
+   * @return Mutex held from the running-app check through launch publication.
+   */
+  std::recursive_mutex &launch_mutex();
 
   /**
    * @brief Queue a launch session until the RTSP client connects.

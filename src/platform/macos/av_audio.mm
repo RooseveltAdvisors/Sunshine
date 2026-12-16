@@ -14,9 +14,11 @@
 
 // standard includes
 #include <atomic>
+#include <unistd.h>
 
 // local includes
 #include "coreaudio_helpers.h"
+#include "src/config.h"
 #include "src/logging.h"
 #include "src/utility.h"
 
@@ -629,11 +631,32 @@ namespace platf {
   return 0;
 }
 
+/**
+ * @brief Create a global audio tap with local microphone playback excluded when enabled.
+ * @param channels Requested capture channel count.
+ * @return Created tap description, or nil on failure.
+ */
 - (CATapDescription *)createSystemTapDescriptionForChannels:(UInt8)channels {
   using namespace std::literals;
 
   BOOST_LOG(debug) << "Creating tap description for "sv << (int) channels << " channels (using stereo tap)"sv;
   NSArray *excludeProcesses = @[];
+  if (config::audio.stream_mic) {
+    pid_t pid = getpid();
+    AudioObjectID process = kAudioObjectUnknown;
+    UInt32 size = sizeof(process);
+    AudioObjectPropertyAddress address {
+      kAudioHardwarePropertyTranslatePIDToProcessObject,
+      kAudioObjectPropertyScopeGlobal,
+      kAudioObjectPropertyElementMain,
+    };
+    const auto status = AudioObjectGetPropertyData(kAudioObjectSystemObject, &address, sizeof(pid), &pid, &size, &process);
+    if (status != noErr || process == kAudioObjectUnknown) {
+      BOOST_LOG(error) << "Failed to exclude Sunshine microphone playback from system audio: "sv << ca::Status(status);
+      return nil;
+    }
+    excludeProcesses = @[@(process)];
+  }
 
   // Always use stereo tap - it handles mono by duplicating to left/right channels
   CATapDescription *tapDescription = [[CATapDescription alloc] initStereoGlobalTapButExcludeProcesses:excludeProcesses];

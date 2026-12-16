@@ -43,6 +43,11 @@ using asio::ip::udp;
 using namespace std::literals;
 
 namespace rtsp_stream {
+  std::recursive_mutex &launch_mutex() {
+    static std::recursive_mutex mutex;
+    return mutex;
+  }
+
   std::string describe_video_codecs(uint32_t codec_modes) {
     std::string result;
     if (codec_modes & SCM_MASK_HEVC) {
@@ -576,6 +581,7 @@ namespace rtsp_stream {
      * @param launch_session Streaming session information.
      */
     void session_raise(std::shared_ptr<launch_session_t> launch_session) {
+      std::lock_guard launch_lock {launch_mutex()};
       // If a launch event is still pending, don't overwrite it.
       if (launch_event.view(0s)) {
         return;
@@ -598,11 +604,12 @@ namespace rtsp_stream {
      * @details When no session remains either, this also ends a placebo app that has no other client.
      */
     void session_expire() {
+      auto lg = _session_slots.lock();
+      std::lock_guard launch_lock {launch_mutex()};
       auto discarded = launch_event.pop(0s);
       if (discarded) {
         BOOST_LOG(debug) << "Event timeout: "sv << discarded->unique_id;
 
-        auto lg = _session_slots.lock();
         if (_session_slots->empty()) {
           clear_placebo_app(static_cast<bool>(launch_event.view(0s)));
         }
@@ -664,6 +671,7 @@ namespace rtsp_stream {
       }
 
       if (!all && cleared && _session_slots->empty()) {
+        std::lock_guard launch_lock {launch_mutex()};
         clear_placebo_app(static_cast<bool>(launch_event.view(0s)));
       }
     }

@@ -12,7 +12,9 @@
 
 // standard includes
 #include <array>
+#include <chrono>
 #include <format>
+#include <future>
 #include <memory>
 #include <string>
 #include <utility>
@@ -450,3 +452,28 @@ TEST_F(RtspPlaceboTest, LastDisconnectKeepsAnAppWhoseProcessRuns) {
   EXPECT_EQ(proc::proc.running(), 43);
 }
 #endif
+
+/**
+ * @brief Cleanup must wait until an accepted resume has published its pending launch.
+ */
+TEST_F(RtspPlaceboTest, LaunchAcceptanceBlocksExpiryCleanup) {
+  proc::ctx_t desktop {};
+  desktop.name = "Desktop";
+  desktop.id = "42";
+  ASSERT_EQ(launch(std::move(desktop)), 0);
+  rtsp_stream::launch_session_raise(std::make_shared<rtsp_stream::launch_session_t>());
+
+  std::unique_lock acceptance {rtsp_stream::launch_mutex()};
+  std::promise<void> started;
+  auto ready = started.get_future();
+  auto expiry = std::async(std::launch::async, [&started] {
+    started.set_value();
+    rtsp_stream::test_support::expire_launch_session();
+  });
+  ready.wait();
+  EXPECT_EQ(expiry.wait_for(std::chrono::milliseconds(50)), std::future_status::timeout);
+  EXPECT_EQ(proc::proc.running(), 42);
+  acceptance.unlock();
+  expiry.get();
+  EXPECT_EQ(proc::proc.running(), 0);
+}

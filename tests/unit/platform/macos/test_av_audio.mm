@@ -9,7 +9,10 @@
   // test includes
   #include "../../../tests_common.h"
 
-  // platform includes
+  // standard includes
+  #include <unistd.h>
+
+  // lib includes
   #import <AVFoundation/AVFoundation.h>
   #import <CoreAudio/CATapDescription.h>
   #import <CoreAudio/CoreAudio.h>
@@ -17,8 +20,21 @@
   #import <objc/runtime.h>
 
   // local includes
+  #include <src/config.h>
   #import <src/platform/macos/av_audio.h>
   #include <src/platform/macos/misc.h>
+
+/**
+ * @brief Expose the native tap creation boundary to integration tests.
+ */
+@interface AVAudio (TapTest)
+/**
+ * @brief Create the system tap and return its Core Audio description.
+ * @param channels Requested capture channel count.
+ * @return Created description, or nil when Core Audio cannot create the tap.
+ */
+- (CATapDescription *)createSystemTapDescriptionForChannels:(UInt8)channels;
+@end
 
 namespace {
   bool permission_probe_unmuted = false;  ///< Whether the test tap leaves host audio audible.
@@ -60,6 +76,43 @@ struct ProcessSystemAudioIOProcTestParams {
  * Parameterized test class for testing Core Audio system tap functionality.
  */
 class AVAudioTest: public PlatformTestSuite, public ::testing::WithParamInterface<ProcessSystemAudioIOProcTestParams> {};
+
+/**
+ * @brief Microphone playback is excluded from both muted and unmuted system capture taps.
+ */
+TEST_F(AVAudioTest, SystemTapExcludesMicrophonePlaybackInBothHostAudioModes) {
+  if (@available(macOS 14.2, *)) {
+    auto restore = util::fail_guard([old_stream_mic = config::audio.stream_mic] {
+      config::audio.stream_mic = old_stream_mic;
+    });
+    config::audio.stream_mic = true;
+
+    for (const bool host_audio : {false, true}) {
+      @autoreleasepool {
+        AVAudio *audio = [[AVAudio alloc] init];
+        auto release_audio = util::fail_guard([audio] { [audio release]; });
+        audio.hostAudioEnabled = host_audio;
+        CATapDescription *description = [audio createSystemTapDescriptionForChannels:2];
+        ASSERT_NE(description, nil);
+        auto release_description = util::fail_guard([description] { [description release]; });
+        ASSERT_EQ(description.processes.count, 1U);
+        AudioObjectID process = [description.processes[0] unsignedIntValue];
+        pid_t pid = 0;
+        UInt32 size = sizeof(pid);
+        AudioObjectPropertyAddress address {
+          kAudioProcessPropertyPID,
+          kAudioObjectPropertyScopeGlobal,
+          kAudioObjectPropertyElementMain,
+        };
+        ASSERT_EQ(AudioObjectGetPropertyData(process, &address, 0, nullptr, &size, &pid), noErr);
+        EXPECT_EQ(pid, getpid());
+        EXPECT_EQ(description.muteBehavior, host_audio ? CATapUnmuted : CATapMuted);
+      }
+    }
+  } else {
+    GTEST_SKIP() << "Core Audio process taps require macOS 14.2";
+  }
+}
 
 /**
  * @brief Test that findMicrophone handles nil input gracefully.

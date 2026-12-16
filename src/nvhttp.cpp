@@ -1415,6 +1415,7 @@ namespace nvhttp {
 
     // Reap stopped sessions first, because clearing the last one can end a placebo app.
     const bool no_active_sessions {rtsp_stream::session_count() == 0};
+    std::lock_guard launch_lock {rtsp_stream::launch_mutex()};
     auto current_appid = proc::proc.running();
     if (current_appid > 0) {
       tree.put("root.resume", 0);
@@ -1514,6 +1515,7 @@ namespace nvhttp {
 
     // Reap stopped sessions first, because clearing the last one can end a placebo app.
     const bool no_active_sessions {rtsp_stream::session_count() == 0};
+    std::lock_guard launch_lock {rtsp_stream::launch_mutex()};
     auto current_appid = proc::proc.running();
     if (current_appid == 0) {
       tree.put("root.resume", 0);
