@@ -671,11 +671,13 @@ TEST_F(RtspPlaceboTest, KeepsCommandlessAppsWithDetachedCommands) {
 
 /**
  * @brief Auto-detached commands remain resumable after disconnect and launch expiry.
- * @details Windows GitHub CI denies the interactive process launch used by this fixture.
- *          Desktop Windows and POSIX environments still exercise the auto-detach cleanup.
+ * @details Flatpak build sandboxes cannot provide this fixture's host process launch, and Windows GitHub CI
+ *          denies its interactive process launch. Desktop Windows and native POSIX builds exercise the cleanup.
  */
 TEST_F(RtspPlaceboTest, KeepsCommandsThatAutoDetachAfterExiting) {
-#ifdef _WIN32
+#ifdef SUNSHINE_BUILD_FLATPAK
+  GTEST_SKIP() << "The auto-detach process fixture requires a host-spawn service outside the Flatpak build sandbox";
+#elif defined(_WIN32)
   if (const auto *github_actions = std::getenv("GITHUB_ACTIONS"); github_actions && std::string {github_actions} == "true") {
     GTEST_SKIP() << "Windows GitHub CI denies interactive process launches, as covered by the external-command tests";
   }
