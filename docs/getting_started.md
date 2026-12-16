@@ -31,16 +31,13 @@ See [Docker](../DOCKER_README.md) for more information.
 ### FreeBSD
 
 #### Install
-1. Download the appropriate package for your architecture
+1. Download a `Sunshine-FreeBSD-*.pkg` package compatible with your FreeBSD version and architecture from the
+   [latest release assets](https://github.com/SunshineStream/Sunshine/releases/latest).
 
-   | Architecture  | Package                                                                                                                                |
-   |---------------|----------------------------------------------------------------------------------------------------------------------------------------|
-   | amd64/x86_64  | [Sunshine-FreeBSD-14.4-amd64.pkg](https://github.com/SunshineStream/Sunshine/releases/latest/download/Sunshine-FreeBSD-14.3-amd64.pkg)     |
-   | arm64/aarch64 | [Sunshine-FreeBSD-14.4-aarch64.pkg](https://github.com/SunshineStream/Sunshine/releases/latest/download/Sunshine-FreeBSD-14.3-aarch64.pkg) |
-
-2. Open terminal and run the following command.
+2. Open a terminal in the download directory and run the following command, replacing `<downloaded-package>` with
+   the package filename without its `.pkg` extension.
    ```sh
-   sudo pkg install ./Sunshine-FreeBSD-14.4-{arch}.pkg
+   sudo pkg install './<downloaded-package>.pkg'
    ```
 
 #### Uninstall
