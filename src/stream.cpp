@@ -507,7 +507,7 @@ namespace stream {
 
     udp::socket video_sock {io_context};  ///< UDP socket bound for video packet transmission.
     udp::socket audio_sock {io_context};  ///< UDP socket bound for audio packet transmission.
-    udp::socket mic_sock {io_context};    ///< UDP socket bound for incoming client microphone packets.
+    udp::socket mic_sock {io_context};  ///< UDP socket bound for incoming client microphone packets.
 
     std::jthread mic_thread;  ///< Thread that receives incoming client microphone packets.
 
@@ -532,7 +532,7 @@ namespace stream {
 
     std::unordered_map<std::uint32_t, std::shared_ptr<mic_session_ctx_t>> mic_sessions;
     std::mutex mic_session_mutex;
-    std::atomic<bool> mic_socket_enabled { false };
+    std::atomic<bool> mic_socket_enabled {false};
 
     control_server_t control_server;  ///< ENet server for GameStream control packets.
   };
@@ -612,8 +612,8 @@ namespace stream {
 
     std::atomic<session::state_e> state;  ///< Current lifecycle state observed by stream workers.
 
-    bool enable_mic { false };
-    bool mic_registered { false };
+    bool enable_mic {false};
+    bool mic_registered {false};
 
     ~session_t();
   };
@@ -1528,11 +1528,7 @@ namespace stream {
     const udp::endpoint &source_endpoint,
     std::vector<std::uint8_t> &decoded_payload
   ) {
-    auto decode_candidate_payload = [](const std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t> &mic_session,
-                                      const std::uint8_t *audio_data,
-                                      std::size_t data_size,
-                                      std::uint16_t sequence_number,
-                                      std::vector<std::uint8_t> &decoded_payload) -> bool {
+    auto decode_candidate_payload = [](const std::shared_ptr<broadcast_ctx_t::mic_session_ctx_t> &mic_session, const std::uint8_t *audio_data, std::size_t data_size, std::uint16_t sequence_number, std::vector<std::uint8_t> &decoded_payload) -> bool {
       decoded_payload.clear();
       auto &cipher_ctx = mic_session->cipher;
       crypto::aes_t current_iv(16);
@@ -1608,11 +1604,7 @@ namespace stream {
     std::array<char, 2048> mic_recv_buffer;
     udp::endpoint peer;
 
-    auto process_audio_data = [&](const std::uint8_t *audio_data,
-                                std::size_t data_size,
-                                std::uint16_t sequence_number,
-                                std::optional<std::uint32_t> timestamp_ms,
-                                const udp::endpoint &source_endpoint) {
+    auto process_audio_data = [&](const std::uint8_t *audio_data, std::size_t data_size, std::uint16_t sequence_number, std::optional<std::uint32_t> timestamp_ms, const udp::endpoint &source_endpoint) {
       if (!ctx.mic_socket_enabled.load()) {
         return;
       }
@@ -1633,7 +1625,8 @@ namespace stream {
         decoded_payload.data(),
         decoded_payload.size(),
         sequence_number,
-        timestamp_ms);
+        timestamp_ms
+      );
     };
 
     constexpr std::chrono::milliseconds mic_frame_period {1000 * mic_mixer::frame_samples / mic_mixer::sample_rate};
@@ -1696,7 +1689,8 @@ namespace stream {
             data_size,
             sequence_number,
             timestamp_ms,
-            peer);
+            peer
+          );
         }
       }
 
@@ -1840,12 +1834,9 @@ namespace stream {
     std::string_view ciphertext
   ) {
     broadcast_ctx_t ctx;
-    ctx.mic_sessions.emplace(1, std::make_shared<broadcast_ctx_t::mic_session_ctx_t>(
-      1, 0, net::normalize_address(asio::ip::make_address(client_address)), crypto::cipher::cbc_t(crypto::aes_t(16, 0), true)
-    ));
+    ctx.mic_sessions.emplace(1, std::make_shared<broadcast_ctx_t::mic_session_ctx_t>(1, 0, net::normalize_address(asio::ip::make_address(client_address)), crypto::cipher::cbc_t(crypto::aes_t(16, 0), true)));
     std::vector<std::uint8_t> decoded;
-    if (!decode_mic_packet(ctx, reinterpret_cast<const std::uint8_t *>(ciphertext.data()), ciphertext.size(), 0,
-                           udp::endpoint {asio::ip::make_address(source_address), 12345}, decoded)) {
+    if (!decode_mic_packet(ctx, reinterpret_cast<const std::uint8_t *>(ciphertext.data()), ciphertext.size(), 0, udp::endpoint {asio::ip::make_address(source_address), 12345}, decoded)) {
       return std::nullopt;
     }
     return decoded;

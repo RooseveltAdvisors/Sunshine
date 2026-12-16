@@ -114,11 +114,15 @@ TEST_F(AVAudioTest, SystemTapExcludesMicrophonePlaybackInBothHostAudioModes) {
     for (const bool host_audio : {false, true}) {
       @autoreleasepool {
         AVAudio *audio = [[AVAudio alloc] init];
-        auto release_audio = util::fail_guard([audio] { [audio release]; });
+        auto release_audio = util::fail_guard([audio] {
+          [audio release];
+        });
         audio.hostAudioEnabled = host_audio;
         CATapDescription *description = [audio createSystemTapDescriptionForChannels:2];
         ASSERT_NE(description, nil);
-        auto release_description = util::fail_guard([description] { [description release]; });
+        auto release_description = util::fail_guard([description] {
+          [description release];
+        });
         ASSERT_EQ(description.processes.count, 1U);
         AudioObjectID process = [description.processes[0] unsignedIntValue];
         pid_t pid = 0;

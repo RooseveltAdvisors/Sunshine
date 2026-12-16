@@ -24,7 +24,7 @@ namespace mic_mixer {
    * @return True when the packet reports exactly frame_samples samples.
    */
   bool
-  is_valid_opus_packet(const std::uint8_t *data, std::size_t size);
+    is_valid_opus_packet(const std::uint8_t *data, std::size_t size);
 
   /**
    * @brief Decode independent client streams and average their active mono frames.
@@ -50,13 +50,13 @@ namespace mic_mixer {
      * @return True if the source exists or its decoder was created, false on decoder failure.
      */
     bool
-    add_source(source_id_t source_id);
+      add_source(source_id_t source_id);
 
     /**
      * @brief Remove every microphone source and reset the playout clock.
      */
     void
-    clear();
+      clear();
 
     /**
      * @brief Queue one Opus packet for a source's playout timeline.
@@ -68,27 +68,27 @@ namespace mic_mixer {
      * @return True if the packet was retained for playout, false if rejected or dropped.
      */
     bool
-    push_packet(
-      source_id_t source_id,
-      const std::uint8_t *data,
-      std::size_t size,
-      std::uint16_t sequence_number,
-      std::optional<std::uint32_t> timestamp_ms
-    );
+      push_packet(
+        source_id_t source_id,
+        const std::uint8_t *data,
+        std::size_t size,
+        std::uint16_t sequence_number,
+        std::optional<std::uint32_t> timestamp_ms
+      );
 
     /**
      * @brief Advance one frame and mix decoded audio, including bounded packet-loss concealment.
      * @return A mono PCM frame, or an empty optional when no source contributes decoded samples.
      */
     std::optional<std::vector<std::int16_t>>
-    mix_next_frame();
+      mix_next_frame();
 
     /**
      * @brief Advance the playout clock without decoding missed frames.
      * @param frame_count Frames to skip, discarding expired packets and resetting decoder state when nonzero.
      */
     void
-    skip_playout_frames(std::size_t frame_count);
+      skip_playout_frames(std::size_t frame_count);
 
   private:
     struct impl_t;

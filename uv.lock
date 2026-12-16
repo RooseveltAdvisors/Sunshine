@@ -1,5 +1,5 @@
 version = 1
-revision = 2
+revision = 5
 requires-python = ">=3.14"
 
 [[package]]
@@ -217,7 +217,7 @@ requires-dist = [
 [[package]]
 name = "flatpak-pip-generator"
 version = "0.0.1"
-source = { virtual = "packaging/linux/flatpak/deps/flatpak-builder-tools/pip" }
+source = { directory = "packaging/linux/flatpak/deps/flatpak-builder-tools/pip" }
 dependencies = [
     { name = "packaging" },
     { name = "requirements-parser" },
@@ -803,7 +803,7 @@ requires-dist = [{ name = "lizardbyte-common", extras = ["c"], directory = "thir
 [package.metadata.requires-dev]
 flatpak = [
     { name = "flatpak-node-generator", directory = "packaging/linux/flatpak/deps/flatpak-builder-tools/node" },
-    { name = "flatpak-pip-generator", virtual = "packaging/linux/flatpak/deps/flatpak-builder-tools/pip" },
+    { name = "flatpak-pip-generator", directory = "packaging/linux/flatpak/deps/flatpak-builder-tools/pip" },
 ]
 glad = [{ name = "jinja2", specifier = ">=2.7,<4.0" }]
 
