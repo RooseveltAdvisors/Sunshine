@@ -1618,7 +1618,6 @@ namespace stream {
         timestamp_ms);
     };
 
-    constexpr std::chrono::milliseconds mic_frame_period {1000 * mic_mixer::frame_samples / mic_mixer::sample_rate};
     auto next_mix_time = std::chrono::steady_clock::now();
     auto next_mic_device_init = next_mix_time;
     std::string reported_mic_device_failure;
@@ -1683,20 +1682,11 @@ namespace stream {
       }
 
       const auto now = std::chrono::steady_clock::now();
-      const std::int64_t overdue_frames = (now - next_mix_time) / mic_frame_period;
-      if (overdue_frames >= static_cast<std::int64_t>(mic_mixer::jitter_buffer_frames)) {
-        // After a stall, resume from the current frame instead of decoding audio that is already late.
-        mixer.skip_playout_frames(static_cast<std::size_t>(overdue_frames));
-        next_mix_time += overdue_frames * mic_frame_period;
-      }
-      while (mic_device_initialized && next_mix_time <= now) {
-        next_mix_time += mic_frame_period;
-        auto mixed = mixer.mix_next_frame();
-        std::string failure;
-        if (mixed && audio::write_mic_pcm(mixed->data(), mixed->size(), failure) < 0) {
-          release_mic_device();
-          report_mic_device_failure(std::move(failure));
-        }
+      auto mixed = mixer.mix_due_frame(next_mix_time, now);
+      std::string failure;
+      if (mixed && audio::write_mic_pcm(mixed->data(), mixed->size(), failure) < 0) {
+        release_mic_device();
+        report_mic_device_failure(std::move(failure));
       }
 
       if (ec) {

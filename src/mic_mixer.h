@@ -4,6 +4,7 @@
  */
 #pragma once
 
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -16,6 +17,7 @@ namespace mic_mixer {
   constexpr std::uint32_t sample_rate = 48000;  ///< Opus decoding and PCM output rate in hertz.
   constexpr std::size_t frame_samples = sample_rate / 50;  ///< Samples per 20 ms mono frame.
   constexpr std::size_t jitter_buffer_frames = 2;  ///< Initial playout delay in frames.
+  constexpr std::chrono::milliseconds frame_period {1000 * frame_samples / sample_rate};  ///< Playout time of one frame.
 
   /**
    * @brief Check whether an Opus packet reports a 20 ms duration at the mixer sample rate.
@@ -89,6 +91,16 @@ namespace mic_mixer {
      */
     void
     skip_playout_frames(std::size_t frame_count);
+
+    /**
+     * @brief Mix the frame due now, skipping the slots that a late wake missed.
+     * @details Writing a missed slot late would not fill the gap the output already played.
+     * @param deadline Time the next frame is due. When a frame is due, it moves to the first later slot.
+     * @param now Current time.
+     * @return The mixed frame, or an empty optional when none is due or no source contributes decoded samples.
+     */
+    std::optional<std::vector<std::int16_t>>
+      mix_due_frame(std::chrono::steady_clock::time_point &deadline, std::chrono::steady_clock::time_point now);
 
   private:
     struct impl_t;
