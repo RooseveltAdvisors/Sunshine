@@ -354,9 +354,10 @@ TEST(MicMixerTest, SlightlyLateWakeKeepsTheDeadlineGrid) {
 }
 
 /**
- * @brief Every short sequence of wakes leaves the deadline at the first 20 ms slot after the last due wake.
- * @details Intent: the mix clock change, "a late wake skips the missed slot". No missed slot stays due, and
- * wake lateness never moves the slots. Covers every three wakes spaced 0 to 60 whole milliseconds apart.
+ * @brief Every short sequence of wakes leaves the next deadline on the fixed 20 ms grid, just after the wake.
+ * @details Intent: the mix clock change mixes on a deadline, so wake lateness never moves the slots. Covers every
+ * three wakes spaced 0 to 60 whole milliseconds apart. It observes only the deadline; the example tests above
+ * check which frame plays.
  */
 TEST(MicMixerTest, EveryShortWakeSequenceLeavesTheNextSlotAfterTheWake) {
   using std::chrono::milliseconds;
