@@ -1610,10 +1610,13 @@ namespace stream {
         timestamp_ms);
     };
 
-    auto last_mix_time = std::chrono::steady_clock::now();
+    // Foundation mixes on a deadline. A late wake skips the missed slot
+    // instead of writing one frame late and leaving a silence hole.
+    std::optional<std::chrono::steady_clock::time_point> next_mix_deadline;
 
     while (!broadcast_shutdown_event->peek() && ctx.mic_socket_enabled.load()) {
       if (ctx.mic_session_count.load() == 0) {
+        next_mix_deadline.reset();
         if (mic_device_initialized) {
           release_mic_device();
         }
@@ -1652,12 +1655,20 @@ namespace stream {
         }
       }
 
-      auto now = std::chrono::steady_clock::now();
-      if (now - last_mix_time >= 20ms) {
-        last_mix_time = now;
+      const auto now = std::chrono::steady_clock::now();
+      if (!next_mix_deadline) {
+        next_mix_deadline = now + 20ms;
+      }
+      if (now >= *next_mix_deadline + 20ms) {
+        const auto missed_frames = static_cast<std::size_t>((now - *next_mix_deadline) / 20ms);
+        mixer.skip_playout_frames(missed_frames);
+        *next_mix_deadline += 20ms * missed_frames;
+      }
+      if (now >= *next_mix_deadline) {
         if (auto mixed = mixer.mix_next_frame()) {
           audio::write_mic_pcm(mixed->data(), mixed->size());
         }
+        *next_mix_deadline += 20ms;
       }
     }
   }
