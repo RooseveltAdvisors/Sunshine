@@ -7,6 +7,7 @@
 
 // standard includes
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
@@ -282,5 +283,103 @@ TEST(MicMixerTest, SkippingMissedFramesResumesWithTheCurrentFrame) {
   for (std::size_t index = 0; index < expected.size(); ++index) {
     ASSERT_TRUE(mixed[index].has_value()) << index;
     EXPECT_EQ(*mixed[index], expected[index]) << index;
+  }
+}
+
+/**
+ * @brief A wake a whole frame late drops the missed slot and writes only the frame due now.
+ * @details Intent: the mix clock change, "a late wake skips the missed slot instead of writing one frame late".
+ */
+TEST(MicMixerTest, LateWakeSkipsTheMissedSlotAndMixesOnlyTheFrameDue) {
+  using namespace std::chrono_literals;
+  const auto packets = encode_tone(440.0, 4);
+  ASSERT_EQ(packets.size(), 4U);
+  mic_mixer::mixer_t mixer;
+  ASSERT_TRUE(mixer.add_source(1));
+  for (std::size_t index = 0; index < packets.size(); ++index) {
+    ASSERT_TRUE(push(mixer, 1, packets[index], static_cast<std::uint16_t>(index)));
+  }
+
+  // Two slots of jitter delay, then the first packet, each on time.
+  const std::chrono::steady_clock::time_point start {};
+  auto deadline = start;
+  EXPECT_FALSE(mixer.mix_due_frame(deadline, start));
+  EXPECT_FALSE(mixer.mix_due_frame(deadline, start + 20ms));
+  ASSERT_TRUE(mixer.mix_due_frame(deadline, start + 40ms));
+
+  // The slot due at 60 ms, which carries the second packet, is missed.
+  const auto resumed = mixer.mix_due_frame(deadline, start + 80ms);
+  EXPECT_EQ(deadline, start + 100ms);
+  EXPECT_FALSE(mixer.mix_due_frame(deadline, start + 80ms));
+  const auto following = mixer.mix_due_frame(deadline, start + 100ms);
+
+  // Skipping resets the decoder, so playout restarts at the third packet.
+  const auto expected = reference_decode({&packets[2], &packets[3]});
+  ASSERT_EQ(expected.size(), 2U);
+  ASSERT_TRUE(resumed.has_value());
+  EXPECT_EQ(*resumed, expected[0]);
+  ASSERT_TRUE(following.has_value());
+  EXPECT_EQ(*following, expected[1]);
+}
+
+/**
+ * @brief A wake under one frame late mixes its slot and keeps the deadline on the 20 ms grid.
+ * @details Intent: the mix clock change mixes on a deadline, so wake jitter must not delay later frames.
+ */
+TEST(MicMixerTest, SlightlyLateWakeKeepsTheDeadlineGrid) {
+  using namespace std::chrono_literals;
+  const auto packets = encode_tone(440.0, 2);
+  ASSERT_EQ(packets.size(), 2U);
+  mic_mixer::mixer_t mixer;
+  ASSERT_TRUE(mixer.add_source(1));
+  ASSERT_TRUE(push(mixer, 1, packets[0], 0));
+  ASSERT_TRUE(push(mixer, 1, packets[1], 1));
+  mixer.skip_playout_frames(mic_mixer::jitter_buffer_frames);
+
+  const std::chrono::steady_clock::time_point start {};
+  auto deadline = start;
+  const auto first = mixer.mix_due_frame(deadline, start + 19ms);
+  EXPECT_EQ(deadline, start + 20ms);
+  EXPECT_FALSE(mixer.mix_due_frame(deadline, start + 19ms));
+  EXPECT_EQ(deadline, start + 20ms);
+  const auto second = mixer.mix_due_frame(deadline, start + 39ms);
+  EXPECT_EQ(deadline, start + 40ms);
+
+  const auto expected = reference_decode({&packets[0], &packets[1]});
+  ASSERT_EQ(expected.size(), 2U);
+  ASSERT_TRUE(first.has_value());
+  EXPECT_EQ(*first, expected[0]);
+  ASSERT_TRUE(second.has_value());
+  EXPECT_EQ(*second, expected[1]);
+}
+
+/**
+ * @brief Every short sequence of wakes leaves the next deadline on the fixed 20 ms grid, just after the wake.
+ * @details Intent: the mix clock change mixes on a deadline, so wake lateness never moves the slots. Covers every
+ * three wakes spaced 0 to 60 whole milliseconds apart. It observes only the deadline; the example tests above
+ * check which frame plays.
+ */
+TEST(MicMixerTest, EveryShortWakeSequenceLeavesTheNextSlotAfterTheWake) {
+  using std::chrono::milliseconds;
+  constexpr int longest_gap_ms = 60;
+  mic_mixer::mixer_t mixer;
+  const std::chrono::steady_clock::time_point start {};
+
+  for (int first = 0; first <= longest_gap_ms; ++first) {
+    for (int second = 0; second <= longest_gap_ms; ++second) {
+      for (int third = 0; third <= longest_gap_ms; ++third) {
+        auto deadline = start;
+        int wake_ms = 0;
+        int due_ms = 0;
+        for (const int gap : {first, second, third}) {
+          wake_ms += gap;
+          if (wake_ms >= due_ms) {
+            due_ms = (wake_ms / 20 + 1) * 20;
+          }
+          mixer.mix_due_frame(deadline, start + milliseconds {wake_ms});
+          ASSERT_EQ(deadline, start + milliseconds {due_ms}) << "gaps " << first << ", " << second << ", " << third;
+        }
+      }
+    }
   }
 }

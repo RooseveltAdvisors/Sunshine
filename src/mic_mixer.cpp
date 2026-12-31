@@ -405,4 +405,15 @@ namespace mic_mixer {
     }
   }
 
+  std::optional<std::vector<std::int16_t>>
+    mixer_t::mix_due_frame(std::chrono::steady_clock::time_point &deadline, std::chrono::steady_clock::time_point now) {
+    if (now < deadline) {
+      return std::nullopt;
+    }
+
+    const auto missed_frames = (now - deadline) / frame_period;
+    skip_playout_frames(static_cast<std::size_t>(missed_frames));
+    deadline += (missed_frames + 1) * frame_period;
+    return mix_next_frame();
+  }
 }  // namespace mic_mixer
